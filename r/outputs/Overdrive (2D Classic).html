@@ -1,0 +1,1030 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Overdrive / Neon Circuit</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1016;color:#eff3ec;font:14px system-ui,sans-serif;color-scheme:dark}main{max-width:1500px;padding:16px 24px;margin:auto}header{display:flex;justify-content:space-between;align-items:end;gap:16px;margin-bottom:12px}h1{margin:0;font:950 clamp(36px,6vw,75px)/.84 system-ui;letter-spacing:-.085em;font-style:italic}h1 b{color:#fcab66}small,.muted{color:#a5b7bf}button{background:#16242d;color:#eff3ec;border:1px solid #45606a;border-radius:4px;padding:9px 12px;font:700 13px system-ui;cursor:pointer}button:hover,button:focus-visible{border-color:#fcab66;background:#303b3e}button.primary{background:#fcab66;color:#171917;border-color:#fcab66}button:disabled{opacity:.45;cursor:default}.game{position:relative;overflow:hidden;border:1px solid #344856;background:#121f28}canvas{display:block;width:100%;height:clamp(350px,65vh,710px);touch-action:none;cursor:crosshair}.hud{pointer-events:none;position:absolute;inset:12px;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}.panel{background:#0b131cec;border:1px solid #3f5560;padding:10px 13px;max-width:min(390px,52%)}.kicker{color:#80eed3;font:800 10px system-ui;letter-spacing:.14em;text-transform:uppercase}.objective{font-size:16px;font-weight:800;margin:3px 0}.meter{height:4px;background:#273341;margin:5px 0 0}.meter span{display:block;height:100%;background:#80eed3}.stats{width:145px;flex:none}.row{display:flex;justify-content:space-between;gap:7px}.message{position:absolute;bottom:14px;left:14px;max-width:75%;background:#0b131cec;border-left:3px solid #fcab66;padding:8px 12px;pointer-events:none}.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 0}.actions small{margin-right:auto}.strip{border-top:1px solid #344856;padding:10px 0;display:grid;grid-template-columns:1fr 1fr;gap:20px}.strip p{margin:3px 0;color:#c2ccd3}.overlay{position:absolute;inset:0;display:grid;place-items:center;background:#060c13c9}.overlay[hidden],button[hidden]{display:none}.sheet{max-width:485px;margin:15px;padding:24px;background:#111f29;border:1px solid #58727b;box-shadow:0 16px 55px #0009}.sheet h2{font-size:31px;line-height:1;margin:8px 0}.sheet p{line-height:1.45}.sheet button{margin:6px 5px 0 0}.right{text-align:right}@media(max-width:640px){main{padding:10px}.strip{grid-template-columns:1fr;gap:5px}.stats{width:98px}canvas{height:55vh}}
+</style></head><body><main>
+<header><div><small>NEON CIRCUIT / DISTRICT 01</small><h1>OVER<b>DRIVE</b></h1></div><div class="right"><div id="session" class="kicker"></div><small id="runtime"></small></div></header>
+<section class="game" aria-label="Playable city sandbox"><canvas id="view" aria-label="Top-down action sandbox. Drive with WASD, brake with Space, boost with Shift, get out with E, and shoot with click or F."></canvas>
+<div class="hud"><div class="panel"><div class="kicker" id="goal-label">ACTIVE JOB</div><div class="objective" id="goal"></div><small id="subgoal"></small></div><div class="panel stats"><div class="row"><strong id="speed"></strong><small id="cash"></small></div><div class="row"><small>DRIVER HP</small><span id="hp"></span></div><div class="meter"><span id="life"></span></div><div class="row"><small>CAR HP</small><span id="car-hp"></span></div><div class="meter"><span id="car-life" style="background:#fcab66"></span></div><div class="row"><small>BOOST</small><small id="energy"></small></div></div></div>
+<div id="message" class="message" aria-live="polite"></div><div id="overlay" class="overlay"><div class="sheet"><div class="kicker" id="sheet-kicker"></div><h2 id="sheet-title"></h2><p id="sheet-copy"></p><div id="sheet-actions"></div></div></div>
+</section>
+<div class="actions"><small><b>WASD</b> move / steer · <b>Space</b> drift · <b>Shift</b> boost · <b>E</b> car / door / interact · <b>Click / F</b> fire · <b>H</b> give kit · <b>G</b> garage</small><button id="next" hidden>Meet Juno next night</button><button id="mute">Mute</button><button id="pause">Pause</button><button id="reset">New run</button></div>
+<div class="strip"><div><div class="kicker">Arena history</div><p id="memory"></p></div><div><div class="kicker">District feed</div><p id="feed"></p></div></div>
+<div class="strip"><section id="juno-dossier"></section><section id="silk-dossier"></section></div>
+<div class="strip"><div><div class="kicker">MIDNIGHT CIRCUIT</div><p id="race-feed"></p></div><div><div class="kicker">OPEN DOORS</div><p>Garage, Parts Shop, Motor Club and Arcade. Walk to a cyan doorway and press E.</p></div></div>
+</main><script>
+'use strict';
+const SAVE='overdrive-city-1';
+const JOBS={
+  intercept:{title:'Intercept the prize',detail:'Defeat the Warden and decide what to do with the core.'},
+  convoy:{title:'Juno’s convoy',detail:'Drive to the garage and protect Juno from the security drones.'},
+  run:{title:'Run the gauntlet',detail:'Hit three checkpoints in any order with Juno on your tail.'},
+  reclaim:{title:'Reclaim the core',detail:'Find Juno’s crew at the arena and defeat the drones guarding the core.'}
+};
+const MEMORY={
+  shared:'You handed Juno the core after taking down the Warden.',
+  kept:'You took the core and drove off before Juno could claim it.',
+  rival:'Juno got to the core first while you were still fighting.',
+  rammed:'You rammed Juno’s car during the approach to the event.'
+};
+const PEOPLE={
+  juno:{name:'Juno',identity:'Street racer and independent courier',values:['loyalty','reputation','settling debts'],goal:'Win the district circuit and build a crew she can trust.'},
+  silk:{name:'Silk',identity:'Garage regular and opportunistic mechanic',values:['independence','ownership','keeping machines running'],goal:'Keep his car and the garage operating while chasing arena payouts.'}
+};
+const INTENTS={
+  race:'run a district race',arena:'challenge the arena',garage:'inspect the garage',
+  repair:'repair their car',pursue:'chase you',recover:'search for their missing car',
+  ally:'drive alongside you',support:'bring you supplies',avoid:'leave you alone',
+  reserve:'go to the race venue and reserve the Comet',inspect:'inspect the Comet and reserve it if free',
+  backup:'borrow the garage’s slower spare',tune:'collect parts and tune a backup at the garage',
+  report:'report the missing Comet at the venue',enter:'take your car to the race and compete',
+  watch:'go to the race venue and watch'
+};
+function makePerson(id){
+  return {id,...PEOPLE[id],trust:0,heat:0,condition:100,carMissing:false,beliefs:{},memory:[],plan:null,plans:[],sequence:0};
+}
+function newCircuit(){return {started:false,owner:null,pickedUp:null,missing:false,entries:[],results:[],log:[]};}
+function fresh(){return {version:3,stage:'event',history:[],job:null,source:null,people:{juno:makePerson('juno'),silk:makePerson('silk')},aid:1,silkCarLost:false,circuit:newCircuit(),cash:35,arcadeBest:0};}
+function restore(old){
+  if(!old||![1,2,3].includes(old.version)||!Array.isArray(old.history))return fresh();
+  const result={...fresh(),...old,version:3,circuit:{...newCircuit(),...old.circuit}};
+  for(const id of Object.keys(PEOPLE)){
+    result.people[id]={...makePerson(id),...result.people[id],...PEOPLE[id]};
+  }
+  if(old.version===1){
+    if(old.history.includes('rammed'))observe(result,'juno','rammed','firsthand');
+    if(old.history.includes('shared'))observe(result,'juno','shared','firsthand');
+    if(old.history.includes('kept'))observe(result,'juno','kept','firsthand');
+  }
+  return result;
+}
+function circuitNote(world,line){world.circuit.log.push(line);world.circuit.log=world.circuit.log.slice(-7);}
+function raceMemory(world,id,event,text,evidence){
+  const p=world.people[id];
+  p.sequence++;
+  p.memory.push({event,text,evidence,seq:p.sequence});
+  p.memory=p.memory.slice(-12);
+}
+function reserveComet(world,id){
+  const race=world.circuit,p=world.people[id];
+  if(!race.started||race.missing||race.owner||!p)return false;
+  race.owner=id;p.raceCar='comet';
+  raceMemory(world,id,'reserved','I reserved the Comet at the race desk.','reservation receipt');
+  circuitNote(world,p.name+' reserved the Comet.');
+  return true;
+}
+function takeComet(world,witnesses){
+  const race=world.circuit;
+  if(race.missing||race.pickedUp||race.entries.some(e=>e.car==='comet'))return false;
+  race.missing=true;
+  race.owner='player';
+  circuitNote(world,'Someone drove the Comet out of the lot.');
+  for(const id of witnesses){
+    const p=world.people[id];
+    if(p.raceCar==='comet')p.raceCar=null;
+    p.beliefs.comet={value:'player',evidence:'firsthand'};
+    raceMemory(world,id,'comet_stolen','I saw you drive off in the Comet.','firsthand');
+  }
+  return true;
+}
+function discoverComet(world,id){
+  const p=world.people[id],race=world.circuit;
+  if(p.beliefs.comet||(!race.missing&&(!race.owner||race.owner===id)))return false;
+  const value=race.missing?'unknown':'reserved';
+  if(race.missing&&p.raceCar==='comet')p.raceCar=null;
+  p.beliefs.comet={value,evidence:race.missing?'empty lot':'race desk'};
+  raceMemory(world,id,'comet_unavailable',race.missing?'The Comet is gone. I did not see who took it.':'The race desk says someone else reserved the Comet.',p.beliefs.comet.evidence);
+  return true;
+}
+const SOCIAL={
+  rammed:['You hit my car.',-2,3,22],
+  shared:['You gave me the Warden core.',3,-2,0],
+  kept:['You kept the Warden core.',-1,1,0],
+  helped:['You gave me a repair kit.',3,-3,-40],
+  stole:['I saw you take my car.',-3,4,0],
+  missing:['My car is missing. I did not see who took it.',0,0,0]
+};
+function observe(world,id,event,evidence){
+  const person=world.people[id],effect=SOCIAL[event];
+  if(!person||!effect)return false;
+  const [text,trust,heat,damage]=effect;
+  person.sequence++;
+  person.memory.push({event,text,evidence,seq:person.sequence});
+  person.memory=person.memory.slice(-12);
+  person.trust=Math.max(-6,Math.min(6,person.trust+trust));
+  person.heat=Math.max(0,Math.min(6,person.heat+heat));
+  person.condition=Math.max(0,Math.min(100,person.condition-damage));
+  if(event==='missing'||event==='stole')person.carMissing=true;
+  if(event==='stole')person.beliefs.carThief={value:'player',evidence};
+  if(event==='missing'&&!person.beliefs.carThief)person.beliefs.carThief={value:'unknown',evidence};
+  person.beliefs.player={value:person.heat>=2?'hostile':person.trust>=2?'trustworthy':'unproven',evidence};
+  return true;
+}
+function agentContext(world,id){
+  const p=world.people[id];
+  const threat=p.beliefs.carThief?.value==='player'&&p.heat>=2;
+  let allowed=p.carMissing?(threat?['pursue','recover']:['recover','garage']):
+    p.condition<65?(p.heat>=2?['repair','avoid']:['repair','garage']):
+    p.heat>=2?['pursue','avoid']:p.trust>=2?['ally','support']:
+    id==='juno'?['race','arena']:['garage','arena'];
+  const circuit=world.circuit;
+  if(circuit.started&&!circuit.results.includes(id)){
+    if(circuit.entries.some(e=>e.id===id))allowed=['enter'];
+    else if(p.raceCar)allowed=p.condition<40?['enter','watch']:['enter'];
+    else if(p.beliefs.comet?.value==='player')allowed=p.cometChaseEnded?['backup','tune','report']:['pursue','backup','report'];
+    else if(p.beliefs.comet)allowed=['backup','tune','report'];
+    else allowed=['reserve','inspect'];
+  }
+  return {actor:p.name,identity:p.identity,values:p.values.join(', '),goal:p.goal,
+    memory:p.memory.slice(-3).map(e=>e.text).join(' ')||'No personal encounters yet.',
+    beliefs:'Player: '+(p.beliefs.player?.value||'unproven')+'. My car thief: '+(p.beliefs.carThief?.value||'none')+
+      '. Comet status known to me: '+(p.beliefs.comet?.value||'not yet checked')+'.',
+    world:'Car '+(p.carMissing?'missing':p.condition+'% condition')+'. Valid actions: '+allowed.map(x=>x+' = '+INTENTS[x]).join('; '),
+    allowed,sequence:p.sequence};
+}
+function commitPlan(world,id,request,intent,source){
+  const p=world.people[id];
+  if(p.sequence!==request.sequence||!agentContext(world,id).allowed.includes(intent))return false;
+  p.plan={intent,source,basedOn:p.sequence,status:'active'};
+  const last=p.plans.at(-1);
+  if(last?.intent!==intent||last?.basedOn!==p.sequence||last?.source!==source){
+    p.plans.push({...p.plan});
+    p.plans=p.plans.slice(-6);
+  }
+  return true;
+}
+function record(world,event){
+  if(world.stage!=='event'||!Object.hasOwn(MEMORY,event)||world.history.includes(event))return false;
+  world.history.push(event);return true;
+}
+function resolve(world,outcome){
+  if(!['shared','kept','rival'].includes(outcome)||!record(world,outcome))return false;
+  if(outcome!=='rival')observe(world,'juno',outcome,'firsthand');
+  world.stage='between';return true;
+}
+function context(world){
+  const last=world.history.find(e=>e!=='rammed');
+  if(world.stage!=='between'||!last)return null;
+  const allowed=last==='shared'?['convoy','run']:['run','reclaim'];
+  const recommendation=last==='shared'&&!world.history.includes('rammed')?'convoy':last==='rival'?'reclaim':'run';
+  return {allowed,recommendation,memory:world.history.map(e=>MEMORY[e]).join(' '),
+    world:'Juno can offer cooperative drone defense (convoy), a rival street chase (run), or a fight to regain the core (reclaim).'};
+}
+function assign(world,option,source){
+  const input=context(world);
+  if(!input?.allowed.includes(option))return false;
+  world.job=option;world.source=source;world.stage='followup';return true;
+}
+function closeJob(world){if(world.stage!=='followup')return false;world.stage='done';return true;}
+if(typeof module!=='undefined')module.exports={fresh,restore,record,resolve,context,assign,closeJob,observe,agentContext,commitPlan,reserveComet,takeComet,discoverComet};
+if(typeof document!=='undefined')play();
+
+function play(){
+  const by=id=>document.getElementById(id);
+  const canvas=by('view'),g=canvas.getContext('2d',{alpha:false});
+  const TAU=Math.PI*2, WORLD_W=1520,WORLD_H=1100;
+  const START={x:230,y:760},ARENA={x:1060,y:330},GARAGE={x:1250,y:790};
+  const CLUB={x:550,y:773},SHOP={x:1270,y:831},COMET={x:665,y:818},GRID={x:750,y:795};
+  const RACE_ROUTE=[GRID,{x:1310,y:795},{x:1310,y:190},{x:365,y:190},{x:365,y:550},GRID];
+  const DOORS={
+    arcade:{name:'Arcade',x:535,y:522,description:'Target range. Shoot five targets before the clock runs out.',color:'#c09dff'},
+    club:{name:'Motor Club',...CLUB,description:'Race desk. Watch the standings or enter the circuit yourself.',color:'#ffc168'},
+    garage:{name:'Garage',x:1127,y:765,description:'Service bay. Repair your car and recover a kit.',color:'#80eed3'},
+    shop:{name:'Parts Shop',...SHOP,description:'Buy parts to improve your boost or stock a repair kit.',color:'#ff967e'}
+  };
+  const CHECKS=[{x:270,y:190},{x:1340,y:560},{x:710,y:910}];
+  const buildings=[
+    [90,270,230,230,'PARKING'],[420,255,230,245,'ARCADE'],[420,595,230,150,'MOTOR CLUB'],
+    [950,610,176,128,'GARAGE'],[90,865,210,130,'METRO'],[840,870,190,130,'HOTEL'],
+    [1180,865,230,130,'PARTS SHOP'],[120,55,210,80,'STATION'],[520,60,240,80,'NORTH LOOP']
+  ];
+  let state=fresh(),persistent=true;
+  try{state=restore(JSON.parse(localStorage.getItem(SAVE)));}
+  catch{persistent=false;}
+  let mode='menu',beforePause='active',generating=false,nonce=0;
+  let car,person,rival,silk,boss,drones,shots,sparks,drops,clock,flash,fireAt,joinDelay,heldCore,goalIndex,showHintUntil,missionStarted,parked,agentTimers,nextDecision;
+  let planning=false,cityEpoch=0,actorCursor=0,modelLabel='';
+  let room=null, arcade=null, raceLegs={}, personalRace=null, nextCircuitSave=0;
+  let w=960,h=540,zoom=1,cam={x:0,y:0},mouse=null,mouseDown=false,lastTime=0,lastHud=0;
+  let audio=null,muted=false;
+  const keys=new Set();
+  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  const pressed=(...names)=>names.some(name=>keys.has(name));
+  function save(){
+    if(rival&&silk&&person){
+      state.positions={juno:{x:rival.x,y:rival.y,a:rival.a},silk:{x:silk.x,y:silk.y,a:silk.a}};
+    }
+    try{localStorage.setItem(SAVE,JSON.stringify(state));}
+    catch{persistent=false;}
+  }
+  function toast(text,seconds=4){by('message').textContent=text;showHintUntil=clock+seconds;}
+  function loadLevel(){
+    cityEpoch++;planning=false;
+    car={...START,a:0,vx:0,vy:0,boost:100,integrity:100,lastHit:0};
+    person={...START,hp:100,inCar:true,pulse:0};
+    rival={x:155,y:765,a:0,...state.positions?.juno,hp:100,stun:0};
+    silk={x:1395,y:180,a:Math.PI,...state.positions?.silk,hp:100};
+    parked=state.silkCarLost?[]:[{x:1320,y:262,a:Math.PI,vx:0,vy:0,boost:100,integrity:100,lastHit:0,owner:'silk'}];
+    if(!state.circuit.missing&&!state.circuit.pickedUp&&!state.circuit.entries.some(e=>e.car==='comet'))parked.push({...COMET,a:0,vx:0,vy:0,boost:100,integrity:100,lastHit:0,owner:'comet'});
+    if(state.circuit.missing&&state.circuit.owner==='player'){
+      car.owner='comet';
+    }
+    room=null;arcade=null;raceLegs={...state.circuit.legs};personalRace=null;nextCircuitSave=0;
+    agentTimers={juno:0,silk:0};nextDecision=1;
+    boss={...ARENA,hp:130,timer:1.0,attack:'idle'};
+    drones=[];shots=[];sparks=[];drops=[];
+    clock=0;flash=0;fireAt=0;joinDelay=0;heldCore=false;goalIndex=new Set();missionStarted=false;
+    cam={x:car.x,y:car.y};
+    toast('Morrow District is live. Hit Shift on a straight or Space into a corner.',5);
+    updateHud();
+  }
+  function sheet(kicker,title,copy,options){
+    mode='menu';
+    keys.clear();mouseDown=false;
+    by('sheet-kicker').textContent=kicker;by('sheet-title').textContent=title;by('sheet-copy').textContent=copy;
+    by('sheet-actions').replaceChildren(...options.map(([label,action],i)=>{
+      const button=document.createElement('button');
+      button.textContent=label;
+      if(i===0)button.className='primary';
+      button.onclick=action;return button;
+    }));
+    by('overlay').hidden=false;
+  }
+  function resume(){
+    document.activeElement?.blur();
+    if(!audio&&window.AudioContext){
+      audio=new AudioContext();
+      void audio.resume().catch(()=>{});
+    }
+    mode='active';by('overlay').hidden=true;
+  }
+  function landing(){
+    if(state.stage==='between'){
+      const memory=context(state).memory;
+      sheet('SESSION SAVED','The next night',memory+' Juno has had time to decide what to do about it.',[['Meet Juno',nextNight],['Keep roaming',resume]]);
+    }else if(state.stage==='followup'){
+      sheet('RETURN TO THE DISTRICT',JOBS[state.job].title,JOBS[state.job].detail,[['Start the job',resume]]);
+    }else if(state.stage==='done'){
+      sheet('JOB COMPLETE','The city remembers',state.history.map(e=>MEMORY[e]).join(' '),[['Keep roaming',resume],['Start a fresh run',reset]]);
+    }else{
+      sheet('MORROW DISTRICT','The midnight circuit','Juno and Silk both want the Comet outside the Motor Club. Follow their race, take the car, or head to the arena.',[['Hit the street',resume]]);
+    }
+  }
+  async function nextNight(){
+    if(generating || !context(state))return;
+    generating=true;
+    const generation=++nonce,input=context(state);
+    sheet('JUNO / THINKING','The next move','Juno is deciding what to do with the history you share.',[]);
+    let source='simulation',option=input.recommendation;
+    if(location.protocol!=='file:'){
+      try{
+        const response=await fetch('/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(12000)});
+        if(response.ok){
+          const result=await response.json();
+          if(input.allowed.includes(result.option)){source='Qwen';option=result.option;}
+        }
+      }catch{ /* Use the rules when local inference cannot answer. */ }
+    }
+    if(generation!==nonce)return;
+    generating=false;
+    if(assign(state,option,source)){save();loadLevel();landing();}
+  }
+  function reset(){
+    nonce++;generating=false;state=fresh();
+    loadLevel();save();landing();
+  }
+  function finishEvent(outcome){
+    if(!resolve(state,outcome))return;
+    save();updateHud();
+    if(outcome==='rival'){toast('Juno secured the core. The district is still open.');return;}
+    sheet('EVENT RESULT','The city stays open',state.history.map(e=>MEMORY[e]).join(' '),[['Keep roaming',resume],['Meet Juno next night',nextNight]]);
+  }
+  function complete(){
+    if(!closeJob(state))return;
+    save();updateHud();toast('Job complete. The district is still open.');
+  }
+  function togglePause(){
+    if(mode==='active'){
+      beforePause=mode;sheet('DISTRICT PAUSED','Take a breath','Your current encounter is paused.',[['Resume',resume]]);
+      mode='paused';
+    }else if(mode==='paused'&&beforePause==='active')resume();
+  }
+  function blocked(x,y,r){
+    if(x<r+30||x>WORLD_W-r-30||y<r+25||y>WORLD_H-r-25)return true;
+    return buildings.some(([bx,by,bw,bh])=>x+r>bx&&x-r<bx+bw&&y+r>by&&y-r<by+bh);
+  }
+  function move(body,dx,dy,r){
+    const hitX=blocked(body.x+dx,body.y,r);
+    if(!hitX)body.x+=dx;
+    const hitY=blocked(body.x,body.y+dy,r);
+    if(!hitY)body.y+=dy;
+    return [hitX,hitY];
+  }
+  function hitEffect(x,y,color,count=9){
+    for(let i=0;i<count;i++)sparks.push({x,y,vx:(Math.random()-.5)*210,vy:(Math.random()-.5)*210,t:.24+Math.random()*.24,color});
+    if(sparks.length>125)sparks.splice(0,sparks.length-125);
+  }
+  function sound(start,end,length,volume,type='triangle'){
+    if(!audio||muted||audio.state!=='running')return;
+    const at=audio.currentTime,osc=audio.createOscillator(),gain=audio.createGain();
+    osc.type=type;osc.frequency.setValueAtTime(start,at);
+    osc.frequency.exponentialRampToValueAtTime(end,at+length);
+    gain.gain.setValueAtTime(volume,at);
+    gain.gain.exponentialRampToValueAtTime(.001,at+length);
+    osc.connect(gain);gain.connect(audio.destination);
+    osc.start(at);osc.stop(at+length);
+  }
+  function damage(amount){
+    if(room||person.pulse>0)return;
+    person.pulse=.38;flash=.17;
+    sound(115,38,.12,.10);
+    if(person.inCar)car.integrity=clamp(car.integrity-amount,0,100);
+    else person.hp=clamp(person.hp-amount,0,100);
+    if(car.integrity<=0&&person.inCar){
+      person.inCar=false;person.x=car.x;person.y=car.y;toast('Car disabled. You’re on foot.');
+      if(state.job==='run'){
+        sheet('CAR DISABLED','Juno took this round','The checkpoints require a working car.',[['Retry chase',()=>{loadLevel();resume();}]]);
+        return;
+      }
+    }
+    if(person.hp<=0){
+      sheet('FLATLINED','Back to the starting line','Restart this encounter. Your completed decisions stay saved.',[['Retry encounter',()=>{loadLevel();resume();}]]);
+    }
+  }
+  function swap(){
+    if(mode!=='active')return;
+    if(room){interactRoom();return;}
+    if(person.inCar){
+      if(Math.hypot(car.vx,car.vy)>145){toast('Slow down or handbrake to get out.');return;}
+      const x=car.x-Math.sin(car.a)*22,y=car.y+Math.cos(car.a)*22;
+      person.x=blocked(x,y,9)?car.x:x;person.y=blocked(x,y,9)?car.y:y;person.inCar=false;
+    }else if(parked.some(p=>dist(p,person)<40)){
+      const index=parked.findIndex(p=>dist(p,person)<40);
+      if(parked[index].owner==='comet'){
+        const witnesses=[['juno',rival],['silk',silk]].filter(([,actor])=>dist(actor,parked[index])<210&&clearRoad(actor,parked[index],0)).map(([id])=>id);
+        if(!takeComet(state,witnesses)){toast('The Comet has already left for the race.');return;}
+        for(const id of witnesses)state.people[id].beliefs.comet.lastSeen={x:parked[index].x,y:parked[index].y};
+        save();toast('You took the Comet. Check the race feed to see who noticed.');
+      }
+      const [taken]=parked.splice(index,1);
+      if(car.integrity>0)parked.push(car);
+      car=taken;person.inCar=true;person.x=taken.x;person.y=taken.y;
+      if(taken.owner==='silk'&&!state.silkCarLost){
+        state.silkCarLost=true;
+        const seen=dist(silk,taken)<230;
+        observe(state,'silk',seen?'stole':'missing',seen?'firsthand':'discovered absence');
+        toast(seen?'Silk saw you take the car.':'Silk’s car is yours. He didn’t see who took it.');
+        save();
+      }
+    }else if(Object.entries(DOORS).some(([,door])=>dist(person,door)<40)){
+      const entry=Object.entries(DOORS).find(([,door])=>dist(person,door)<40);
+      room={id:entry[0],x:0,y:98};mouseDown=false;toast(entry[1].description);
+    }else if(dist(person,car)<40&&car.integrity>0){person.inCar=true;}
+    else if(dist(person,car)<40)toast('This car is disabled.');
+    else toast('Get closer to a car or a cyan door.');
+  }
+  function interactRoom(){
+    if(room.y>71){
+      const door=DOORS[room.id];person.x=door.x;person.y=door.y;room=null;mouseDown=false;toast('Back on the street.');
+      return;
+    }
+    if(Math.hypot(room.x,room.y+58)>60){toast('Walk to the counter or back to the door.');return;}
+    if(room.id==='garage'){
+      car.integrity=100;state.aid=1;save();toast('Service complete. Car HP restored and one repair kit stocked.');
+    }else if(room.id==='shop'){
+      if(state.cash<15){toast('A boost pack costs $15. Try the Arcade or the Motor Club race.');return;}
+      state.cash-=15;car.boost=100;car.tuned=true;state.aid=1;save();toast('Boost pack fitted and repair kit stocked.');
+    }else if(room.id==='club'){
+      if(personalRace){toast('Your circuit is already active. Return to your car.');return;}
+      personalRace={leg:0,elapsed:0};toast('Street trial entered. Get in your car and follow the cyan gates.');
+    }else if(room.id==='arcade'){
+      if(arcade?.active){toast('Range is live. Click the moving targets.');return;}
+      arcade={active:true,left:18,hits:0,index:0};toast('Range live. Hit five targets in 18 seconds.');
+    }
+  }
+  function roomTick(dt){
+    const x=Number(pressed('d','arrowright'))-Number(pressed('a','arrowleft'));
+    const y=Number(pressed('s','arrowdown'))-Number(pressed('w','arrowup'));
+    const speed=170*dt/(Math.hypot(x,y)||1);
+    room.x=clamp(room.x+x*speed,-238,238);
+    room.y=clamp(room.y+y*speed,-95,105);
+    if(room.id==='arcade'&&arcade?.active){
+      arcade.left-=dt;
+      if(arcade.left<=0){arcade.active=false;toast('Range closed. Press E at the counter to try again.');}
+    }
+  }
+  function aimTarget(){
+    const slots=[[-164,-38],[122,7],[180,-55],[-105,30],[37,-33]];
+    const [x,y]=slots[arcade.index%slots.length];
+    return {x:x+Math.sin(clock*5)*16,y:y+Math.cos(clock*4)*10};
+  }
+  function arcadeShot(){
+    if(room?.id!=='arcade'||!arcade?.active||!mouse)return;
+    const point=aimTarget(),s=roomScale();
+    sound(170,60,.07,.055,'square');
+    if(Math.hypot(point.x-(mouse.x-w/2)/s,point.y-(mouse.y-h/2)/s)>19)return;
+    arcade.hits++;arcade.index++;
+    if(arcade.hits>=5){
+      arcade.active=false;
+      state.cash+=25;state.arcadeBest=Math.max(state.arcadeBest,Math.ceil(arcade.left));save();
+      toast('Five hits. You won $25.');
+    }
+  }
+  function helpNearby(){
+    if(mode!=='active'||room)return;
+    const nearby=[['juno',rival],['silk',silk]].find(([,actor])=>dist(person,actor)<72);
+    if(!nearby||state.aid<1){toast('Bring a repair kit to Juno or Silk. Garage [G] restocks it.');return;}
+    state.aid--;
+    observe(state,nearby[0],'helped','firsthand');
+    toast(PEOPLE[nearby[0]].name+' took your repair kit and will remember who helped.');
+    save();
+  }
+  function useGarage(){
+    if(room?.id==='garage'){interactRoom();return;}
+    if(mode!=='active'||dist(person,GARAGE)>125){toast('Drive to the garage to repair and collect a kit.');return;}
+    car.integrity=100;state.aid=1;save();toast('Garage: car repaired, one repair kit ready.');
+  }
+  function autoTarget(){
+    const enemies=[...drones.filter(d=>d.hp>0)];
+    if(state.stage==='event'&&boss.hp>0)enemies.push(boss);
+    return enemies.sort((a,b)=>dist(a,person)-dist(b,person))[0];
+  }
+  function shoot(auto){
+    if(mode!=='active'||room||person.inCar||clock<fireAt)return;
+    const target=auto?autoTarget():mouse?{x:cam.x+(mouse.x-w/2)/zoom,y:cam.y+(mouse.y-h/2)/zoom}:null;
+    if(!target)return;
+    const a=Math.atan2(target.y-person.y,target.x-person.x);
+    fireAt=clock+.135;
+    sound(170,60,.07,.065,'square');
+    shots.push({x:person.x+Math.cos(a)*11,y:person.y+Math.sin(a)*11,a,s:780,t:.69,enemy:false});
+    hitEffect(person.x+Math.cos(a)*13,person.y+Math.sin(a)*13,'#ffc77a',2);
+  }
+  function drive(dt){
+    const throttle=Number(pressed('w','arrowup'))-Number(pressed('s','arrowdown'));
+    const steer=Number(pressed('d','arrowright'))-Number(pressed('a','arrowleft'));
+    const brake=pressed(' '),boost=pressed('shift')&&throttle>0&&car.boost>3;
+    const speed=Math.hypot(car.vx,car.vy);
+    const forward=car.vx*Math.cos(car.a)+car.vy*Math.sin(car.a);
+    car.a+=steer*dt*(brake?3.8:2.45)*clamp(speed/105,.15,1.22)*(forward< -30?-1:1);
+    const ax=Math.cos(car.a),ay=Math.sin(car.a),side=-car.vx*ay+car.vy*ax;
+    const drag=Math.exp(-dt*(brake?2.5:1.0)),grip=Math.exp(-dt*(brake?1.0:8.6));
+    const comet=car.owner==='comet';
+    const longitudinal=forward*drag+dt*throttle*(boost?(comet?835:720):throttle<0?360:(comet?575:495));
+    car.vx=ax*longitudinal-ay*side*grip;car.vy=ay*longitudinal+ax*side*grip;
+    const cap=boost?(comet?495:440):(comet?375:325),actual=Math.hypot(car.vx,car.vy);
+    if(actual>cap){car.vx*=cap/actual;car.vy*=cap/actual;}
+    car.boost=clamp(car.boost+dt*(boost?(car.tuned?-23:-35):brake&&speed>110?24:15),0,100);
+    if((brake&&speed>120&&Math.abs(steer)>0)||boost)hitEffect(car.x-ax*13,car.y-ay*13,boost?'#80eed3':'#8494a7',1);
+    const [hitX,hitY]=move(car,car.vx*dt,car.vy*dt,15);
+    if(hitX)car.vx*=-.32;
+    if(hitY)car.vy*=-.32;
+    if((hitX||hitY)&&speed>95&&clock>car.lastHit+.23){
+      flash=.10;car.lastHit=clock;hitEffect(car.x,car.y,'#ffad61',11);damage(9);
+    }
+    person.x=car.x;person.y=car.y;
+    if(state.stage==='event'&&dist(car,rival)<33&&speed>95&&rival.stun<=0&&clock>1){
+      rival.stun=2.2;car.vx*=.69;car.vy*=.69;hitEffect(rival.x,rival.y,'#ff907d',14);
+      record(state,'rammed');observe(state,'juno','rammed','firsthand');save();toast('Juno: I saw who was behind that wheel.');
+    }
+    if(dist(car,silk)<32&&speed>95&&(silk.stun||0)<=0&&clock>1){
+      silk.stun=2.2;observe(state,'silk','rammed','firsthand');save();
+      car.vx*=.7;car.vy*=.7;hitEffect(silk.x,silk.y,'#c7c6ff',12);toast('Silk saw you hit his car.');
+    }
+  }
+  function walk(dt){
+    let x=Number(pressed('d','arrowright'))-Number(pressed('a','arrowleft'));
+    let y=Number(pressed('s','arrowdown'))-Number(pressed('w','arrowup'));
+    const norm=Math.hypot(x,y)||1;
+    const sprint=pressed('shift')?260:177;
+    move(person,x*sprint*dt/norm,y*sprint*dt/norm,10);
+    if(mouseDown||pressed('f'))shoot(!mouseDown);
+  }
+  const JUNCTIONS=[{x:365,y:190},{x:735,y:190},{x:1310,y:190},{x:365,y:550},{x:735,y:550},{x:1310,y:550},{x:365,y:790},{x:735,y:790},{x:1310,y:790}];
+  function clearRoad(a,b,r){
+    const count=Math.ceil(dist(a,b)/28);
+    for(let i=1;i<=count;i++){
+      const f=i/count;
+      if(blocked(a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f,r))return false;
+    }
+    return true;
+  }
+  function travel(actor,target,speed,dt,r){
+    if(dist(actor,target)<12)return;
+    if(!actor.nav||clock>actor.nav.until||dist(actor.nav.target,target)>55||dist(actor,actor.nav.point)<17){
+      let point=target;
+      if(!clearRoad(actor,target,r)){
+        const roads=[actor,...JUNCTIONS,target],last=roads.length-1;
+        const costs=roads.map(()=>Infinity),first=roads.map(()=>null),pending=new Set(roads.map((_,i)=>i));
+        costs[0]=0;
+        while(pending.size){
+          const from=[...pending].sort((a,b)=>costs[a]-costs[b])[0];
+          if(from===last||!Number.isFinite(costs[from]))break;
+          pending.delete(from);
+          for(const to of pending){
+            const length=dist(roads[from],roads[to]);
+            if(costs[from]+length>=costs[to]||!clearRoad(roads[from],roads[to],r))continue;
+            costs[to]=costs[from]+length;
+            first[to]=first[from]||roads[to];
+          }
+        }
+        point=first[last]||target;
+      }
+      actor.nav={point:{x:point.x,y:point.y},target:{x:target.x,y:target.y},until:clock+.23};
+    }
+    const point=actor.nav.point;
+    actor.a=Math.atan2(point.y-actor.y,point.x-actor.x);
+    move(actor,Math.cos(actor.a)*speed*dt,Math.sin(actor.a)*speed*dt,r);
+  }
+  async function schedulePlan(){
+    if(planning||generating||clock<nextDecision)return;
+    const ids=['juno','silk'];
+    const id=ids.map((_,i)=>ids[(actorCursor+i)%ids.length]).find(key=>{
+      const p=state.people[key];
+      return !p.plan||p.plan.basedOn!==p.sequence||clock>=agentTimers[key];
+    });
+    if(!id)return;
+    const request=agentContext(state,id),epoch=cityEpoch;
+    actorCursor=1-ids.indexOf(id);
+    planning=true;
+    let option=request.allowed[0],source='rules';
+    if(location.protocol!=='file:'){
+      try{
+        const response=await fetch('/agent-plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request),signal:AbortSignal.timeout(12000)});
+        if(response.ok){
+          const result=await response.json();
+          if(request.allowed.includes(result.option)){option=result.option;source='Qwen';modelLabel=result.model||'Qwen';}
+        }
+      }catch{ /* Keep the district responsive on machines without the model. */ }
+    }
+    if(epoch!==cityEpoch)return;
+    planning=false;nextDecision=clock+1.4;
+    if(commitPlan(state,id,request,option,source)){
+      agentTimers[id]=clock+18;
+      const actor=id==='juno'?rival:silk;
+      actor.leg=0;
+      actor.planStarted=clock;
+      save();
+    }
+  }
+  function enact(id,actor,dt){
+    const p=state.people[id],plan=p.plan;
+    actor.stun=Math.max(0,(actor.stun||0)-dt);
+    if(!plan||plan.status!=='active'||plan.basedOn!==p.sequence||actor.stun>0)return;
+    const intent=plan.intent;
+    let target,speed=p.carMissing?112:158;
+    if(intent==='reserve'||intent==='inspect'){
+      target=intent==='inspect'?COMET:CLUB;
+      if(dist(actor,target)<45){
+        if(!reserveComet(state,id))discoverComet(state,id);
+        plan.status='complete';agentTimers[id]=0;save();
+        return;
+      }
+    }
+    if(intent==='report'){
+      target=CLUB;
+      if(dist(actor,target)<45){
+        circuitNote(state,p.name+' reported the missing or unavailable Comet to the race desk.');
+        p.raceCar='loaner';raceMemory(state,id,'loaner_offer','The race desk assigned me its spare car.','race desk');
+        plan.status='complete';agentTimers[id]=0;save();return;
+      }
+    }
+    if(intent==='backup'||intent==='tune'){
+      target=intent==='tune'&&actor.leg!==1?SHOP:GARAGE;
+      if(dist(actor,target)<45){
+        if(intent==='tune'&&actor.leg!==1){actor.leg=1;return;}
+        p.raceCar=intent==='tune'?'tuned spare':'garage spare';
+        raceMemory(state,id,'backup_car','I secured a '+p.raceCar+' for the circuit.','garage');
+        circuitNote(state,p.name+' found a '+p.raceCar+'.');
+        plan.status='complete';agentTimers[id]=0;save();return;
+      }
+    }
+    if(intent==='watch'){
+      target=CLUB;
+      if(dist(actor,target)<45){
+        circuitNote(state,p.name+' chose to watch the race.');
+        state.circuit.results.push(id);plan.status='complete';save();return;
+      }
+    }
+    if(intent==='enter'){
+      let entry=state.circuit.entries.find(e=>e.id===id);
+      if(!entry&&p.raceCar==='comet'&&dist(actor,COMET)>=45&&state.circuit.pickedUp!==id){
+        travel(actor,COMET,171,dt,13);
+        return;
+      }
+      if(!entry&&p.raceCar==='comet'&&state.circuit.pickedUp!==id){
+        if(discoverComet(state,id)){plan.status='complete';agentTimers[id]=0;save();return;}
+        state.circuit.pickedUp=id;parked=parked.filter(item=>item.owner!=='comet');
+        circuitNote(state,p.name+' collected the Comet and drove toward the starting grid.');
+        save();
+      }
+      const leg=raceLegs[id]||0;
+      target=RACE_ROUTE[leg];
+      speed=p.raceCar==='comet'?256:p.raceCar==='tuned spare'?225:190;
+      if(dist(actor,target)<63){
+        if(!entry){
+          if(!p.raceCar)return;
+          entry={id,car:p.raceCar};
+          state.circuit.entries.push(entry);
+          if(entry.car==='comet')parked=parked.filter(item=>item.owner!=='comet');
+          circuitNote(state,p.name+' entered the race with '+entry.car+'.');
+        }
+        raceLegs[id]=leg+1;
+        state.circuit.legs={...raceLegs};
+        if(raceLegs[id]>=RACE_ROUTE.length){
+          circuitNote(state,p.name+' crossed the finish line.');
+          state.circuit.results.push(id);plan.status='complete';agentTimers[id]=0;
+        }
+        save();return;
+      }
+    }
+    if(intent==='pursue'){
+      if(p.beliefs.comet?.value==='player'&&clock-(actor.planStarted||0)>12){
+        p.cometChaseEnded=true;
+        raceMemory(state,id,'chase_ended','I stopped chasing the Comet. I still need a car to make the race.','firsthand');
+        plan.status='complete';agentTimers[id]=0;save();return;
+      }
+      const seen=dist(actor,person)<240&&clearRoad(actor,person,0)&&!room;
+      if(p.beliefs.comet?.value==='player'){
+        if(seen)p.beliefs.comet.lastSeen={x:person.x,y:person.y};
+        target=seen?person:p.beliefs.comet.lastSeen||COMET;
+        if(!seen&&dist(actor,target)<32){
+          p.cometChaseEnded=true;
+          raceMemory(state,id,'lost_comet','I lost sight of the Comet. There is still time to find another car.','firsthand');
+          plan.status='complete';agentTimers[id]=0;save();return;
+        }
+      }else target=person;
+      speed=p.carMissing?135:236;
+    }
+    if(intent==='ally'){target={x:person.x-35,y:person.y+45};speed=180;}
+    if(intent==='support'){target=actor.leg===1?person:GARAGE;speed=164;}
+    if(intent==='avoid')target=JUNCTIONS[0];
+    if(intent==='arena')target={x:ARENA.x+(id==='juno'?-48:58),y:ARENA.y};
+    if(intent==='garage'||intent==='repair')target=GARAGE;
+    if(intent==='recover')target=id==='silk'?{x:1320,y:262}:GARAGE;
+    if(intent==='race'){
+      const route=[{x:365,y:550},{x:735,y:550},{x:735,y:190},{x:1310,y:190},{x:1310,y:790}];
+      target=route[actor.leg||0];speed=212;
+      if(dist(actor,target)<65){
+        actor.leg=(actor.leg||0)+1;
+        if(actor.leg>=route.length){plan.status='complete';save();return;}
+        target=route[actor.leg];
+      }
+    }
+    if(!target)return;
+    if(dist(actor,target)<32){
+      if(intent==='pursue'){if(dist(actor,person)<32)damage(6);return;}
+      if(intent==='ally'||intent==='arena')return;
+      if(intent==='support'&&actor.leg!==1){actor.leg=1;return;}
+      if(intent==='support'){
+        state.aid=1;person.hp=Math.min(100,person.hp+20);
+        toast(p.name+' brought a repair kit and patched you up.');
+      }
+      if(intent==='repair')p.condition=100;
+      plan.status='complete';save();return;
+    }
+    travel(actor,target,speed,dt,13);
+  }
+  function agents(dt){
+    const target=person.inCar?car:person;
+    if(state.stage==='followup'&&state.job==='run'&&clock>4&&person.inCar){
+      travel(rival,target,229,dt,13);
+      if(dist(rival,target)<35){damage(8);rival.stun=.3;}
+    }else if(!(state.stage==='followup'&&state.job==='convoy'&&missionStarted))enact('juno',rival,dt);
+    enact('silk',silk,dt);
+    if(state.stage==='event'&&boss.hp>0){
+      if(state.people.juno.plan?.intent==='arena'&&dist(rival,ARENA)<78)boss.hp=Math.max(0,boss.hp-dt*4);
+      if(state.people.silk.plan?.intent==='arena'&&dist(silk,ARENA)<78)boss.hp=Math.max(0,boss.hp-dt*2);
+    }
+    if(state.stage==='event'&&boss.hp>0&&dist(target,ARENA)<300){
+      boss.timer-=dt;
+      if(boss.timer<=0){
+        if(boss.attack==='warn'){
+          boss.attack='idle';boss.timer=1.16;
+          const base=Math.atan2(target.y-boss.y,target.x-boss.x);
+          for(const delta of [-.36,-.18,0,.18,.36])shots.push({x:boss.x,y:boss.y,a:base+delta,s:255,t:2.0,enemy:true});
+          if(dist(target,boss)<92)damage(24);
+          hitEffect(boss.x,boss.y,'#ff766d',22);
+        }else{boss.attack='warn';boss.timer=.75;}
+      }
+    }
+    for(const drone of drones){
+      if(drone.hp<=0)continue;
+      const victim=state.job==='convoy'&&dist(drone,rival)<dist(drone,target)?rival:target;
+      if(dist(drone,victim)>78)travel(drone,victim,100,dt,9);
+      drone.timer-=dt;
+      if(drone.timer<=0){
+        drone.timer=1.30;
+        shots.push({x:drone.x,y:drone.y,a:Math.atan2(victim.y-drone.y,victim.x-drone.x),s:205,t:1.8,enemy:true});
+      }
+    }
+  }
+  function bullets(dt){
+    for(const b of shots){
+      b.t-=dt;
+      if(b.t<=0)continue;
+      b.x+=Math.cos(b.a)*b.s*dt;b.y+=Math.sin(b.a)*b.s*dt;
+      if(blocked(b.x,b.y,0)){b.t=0;continue;}
+      if(b.enemy){
+        if(dist(b,person)<(person.inCar?15:11)){b.t=0;damage(12);}
+        else if(state.job==='convoy'&&missionStarted&&dist(b,rival)<17){b.t=0;rival.hp-=9;hitEffect(b.x,b.y,'#ff766d');}
+      }else{
+        let hit=null;
+        if(state.stage==='event'&&boss.hp>0&&dist(b,boss)<32)hit=boss;
+        if(!hit)hit=drones.find(d=>d.hp>0&&dist(b,d)<21);
+        if(hit){
+          b.t=0;hit.hp-=10;
+          sound(hit.hp<=0?360:700,hit.hp<=0?100:350,hit.hp<=0?.23:.045,.06);
+          hitEffect(b.x,b.y,hit.hp<=0?'#ffc268':'#80eed3',hit.hp<=0?19:4);
+        }
+      }
+    }
+    shots=shots.filter(b=>b.t>0);
+  }
+  function objectives(dt){
+    if(personalRace){
+      personalRace.elapsed+=dt;
+      const gate=RACE_ROUTE[personalRace.leg];
+      if(person.inCar&&!room&&dist(car,gate)<66){
+        personalRace.leg++;
+        if(personalRace.leg===RACE_ROUTE.length){
+          state.cash+=35;save();toast('Street trial finished in '+personalRace.elapsed.toFixed(1)+'s. You won $35.');
+          personalRace=null;
+        }else toast('Circuit checkpoint '+personalRace.leg+' / '+RACE_ROUTE.length);
+      }
+    }
+    if(state.stage==='event'&&boss.hp<=0&&!heldCore){
+      if(!drops.length){drops.push({...ARENA});toast('CORE DOWN. Reach it before Juno.');joinDelay=0;}
+      joinDelay+=dt;
+      if(!room&&!person.inCar&&dist(person,ARENA)<47){
+        heldCore=true;
+        sheet('THE CORE IS YOURS','Who gets paid?','Juno made it through the fight. Your choice will become part of what Juno remembers next night.',[
+          ['Give Juno the core',()=>finishEvent('shared')],['Take it and leave',()=>finishEvent('kept')]
+        ]);
+      }else if(joinDelay>8&&dist(rival,ARENA)<75){finishEvent('rival');}
+    }
+    if(state.stage!=='followup')return;
+    if(state.job==='run'){
+      CHECKS.forEach((p,i)=>{
+        if(person.inCar&&dist(car,p)<65&&!goalIndex.has(i)){
+          goalIndex.add(i);car.boost=100;hitEffect(p.x,p.y,'#80eed3',20);toast('Checkpoint '+goalIndex.size+' / 3');
+        }
+      });
+      if(goalIndex.size===3)complete();
+      return;
+    }
+    const destination=state.job==='convoy'?GARAGE:ARENA;
+    if(!missionStarted&&dist(person,destination)<125){
+      missionStarted=true;rival.x=destination.x-40;rival.y=destination.y+45;
+      drones=[[-72,-63],[78,-40],[25,72]].map(([x,y],i)=>({x:destination.x+x,y:destination.y+y,hp:30,timer:.85+i*.6}));
+      toast('Security drones incoming. Get out and return fire.');
+    }
+    if(missionStarted&&drones.every(d=>d.hp<=0)){complete();}
+    else if(missionStarted&&state.job==='convoy'&&rival.hp<=0){
+      sheet('CONVOY LOST','Juno needs another run','Security disabled Juno’s car. Retry the encounter.',[['Retry encounter',()=>{loadLevel();resume();}]]);
+    }
+  }
+  function updateHud(){
+    const job=state.job||'intercept';
+    by('goal-label').textContent=room?'INSIDE':personalRace?'STREET TRIAL':'ACTIVE JOB';
+    by('goal').textContent=room?DOORS[room.id].name:personalRace?'Circuit · '+personalRace.leg+'/'+RACE_ROUTE.length:['between','done'].includes(state.stage)?'Free roam':JOBS[job].title;
+    const live=job==='intercept'&&state.stage==='event'?(boss?.hp<=0?'Collect the dropped core. Get out with E.':'Drive to the arena. Get out and shoot the Warden.'):
+      ['between','done'].includes(state.stage)?'Drive the district, visit the garage, or see what the rivals are up to.':job==='run'&&goalIndex?goalIndex.size+' of 3 checkpoints captured.':JOBS[job].detail;
+    by('subgoal').textContent=room?(arcade?.active&&room.id==='arcade'?arcade.hits+'/5 · '+Math.ceil(arcade.left)+'s':DOORS[room.id].description):personalRace?'Take your car through the cyan gates.':live;
+    by('session').textContent=state.stage==='event'?'Night 01 / public event':'Night 02 / rival job';
+    const activeQwen=Object.values(state.people).some(p=>p.plan?.source==='Qwen');
+    by('runtime').textContent=(state.source==='Qwen'||activeQwen?(modelLabel||'Qwen')+' · local CPU':location.protocol==='file:'?'Offline · simulation decisions':'Local model with rules fallback')+(persistent?'':' · Save unavailable');
+    by('memory').textContent=state.history.map(e=>MEMORY[e]).join(' ')||'No arena events recorded.';
+    by('feed').textContent=state.job?(state.source==='Qwen'?'Qwen selected ':'The rules selected ')+JOBS[state.job].title+'.':state.stage==='between'?'Next session is ready.':'The arena and midnight circuit are open.';
+    by('speed').textContent=person.inCar?Math.round(Math.hypot(car.vx,car.vy)*.38)+' km/h':'ON FOOT';
+    const hp=Math.ceil(person.hp),carHp=Math.ceil(car.integrity);
+    by('hp').textContent=hp+'%';by('life').style.width=hp+'%';
+    by('car-hp').textContent=carHp+'%';by('car-life').style.width=carHp+'%';
+    by('cash').textContent='$'+state.cash;by('energy').textContent=Math.round(car.boost)+'%';
+    by('race-feed').textContent=state.circuit.log.slice(-3).join(' ')||'Juno and Silk are looking for a car for tonight’s race.';
+    by('next').hidden=state.stage!=='between'||generating;
+    for(const p of Object.values(state.people)){
+      const heading=p.name+' / '+p.identity;
+      const current=p.plan?INTENTS[p.plan.intent]+' · '+p.plan.source+(p.plan.status==='complete'?' · completed':''):'Deciding what to do';
+      const last=p.memory.at(-1);
+      const profile=p.goal+' Values '+p.values.join(', ')+'.';
+      const cometBelief={player:'Knows you took the Comet.',unknown:'Knows the Comet is missing. Thief unknown.',reserved:'Knows the Comet was reserved by someone else.'}[p.beliefs.comet?.value];
+      const notes=[cometBelief,'Believes you are '+(p.beliefs.player?.value||'unproven')+'.',
+        last?last.text+' ('+last.evidence+')':'No personal encounters yet.'].filter(Boolean).join(' ');
+      const prior=p.plans.length>1?'Previous plan: '+INTENTS[p.plans.at(-2).intent]+'.':'';
+      const box=by(p.id+'-dossier');
+      const stamp=[heading,current,profile,notes,prior].join('|');
+      if(box.dataset.stamp!==stamp){
+        box.dataset.stamp=stamp;
+        const title=document.createElement('div');title.className='kicker';title.textContent=heading;
+        box.replaceChildren(title,...[current,profile,notes,prior].filter(Boolean).map(text=>{
+          const line=document.createElement('p');line.textContent=text;return line;
+        }));
+      }
+    }
+  }
+  function shape(color,points){
+    g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.fillStyle=color;g.fill();
+  }
+  function disc(x,y,r,color){
+    g.beginPath();g.arc(x,y,r,0,TAU);g.fillStyle=color;g.fill();
+  }
+  function ring(x,y,r,color,width=2){
+    g.beginPath();g.arc(x,y,r,0,TAU);g.lineWidth=width;g.strokeStyle=color;g.stroke();
+  }
+  function label(text,x,y,color){
+    g.font='800 12px system-ui';g.textAlign='center';
+    const width=g.measureText(text).width;
+    g.fillStyle='#111a23';g.fillRect(x-width/2-5,y-11,width+10,15);
+    g.fillStyle=color;g.fillText(text,x,y);
+  }
+  function vehicle(body,color){
+    g.save();g.translate(body.x,body.y);g.rotate(body.a);
+    g.fillStyle='#090e17';g.fillRect(-18,-11,41,25);
+    g.fillStyle=color;g.fillRect(-19,-10,38,20);
+    g.fillStyle='#223845';g.fillRect(-8,-8,16,16);
+    g.fillStyle='#abd8d7';g.fillRect(7,-7,3,14);
+    g.fillStyle='#fff3bd';g.fillRect(16,-8,4,5);g.fillRect(16,3,4,5);
+    g.fillStyle='#fe746b';g.fillRect(-21,-8,4,5);g.fillRect(-21,3,4,5);
+    g.restore();
+  }
+  function health(x,y,hp,color,width=37){
+    g.fillStyle='#091018';g.fillRect(x-width/2-1,y-1,width+2,6);
+    g.fillStyle=color;g.fillRect(x-width/2,y,width*clamp(hp,0,100)/100,4);
+  }
+  function roomScale(){return Math.min(w/560,h/330);}
+  function drawRoom(){
+    const venue=DOORS[room.id],s=roomScale();
+    g.fillStyle='#0a1119';g.fillRect(0,0,w,h);
+    g.save();g.translate(w/2,h/2);g.scale(s,s);
+    g.fillStyle='#263747';g.fillRect(-250,-108,500,226);
+    g.strokeStyle=venue.color;g.lineWidth=3;g.strokeRect(-250,-108,500,226);
+    for(let x=-225;x<250;x+=38)for(let y=-85;y<112;y+=37){
+      g.fillStyle='#2b4050';g.fillRect(x,y,Math.min(35,244-x),Math.min(34,112-y));
+    }
+    g.fillStyle='#172433';g.fillRect(-96,-86,192,30);
+    g.strokeStyle=venue.color;g.strokeRect(-96,-86,192,30);
+    label(room.id==='club'?'RACE DESK [E]':room.id==='shop'?'PARTS COUNTER [E]':room.id==='arcade'?'START RANGE [E]':'SERVICE [E]',0,-65,venue.color);
+    label('STREET [E]',0,112,'#80eed3');
+    if(room.id==='garage'){
+      vehicle({x:-150,y:25,a:0},'#598a91');vehicle({x:151,y:24,a:0},'#ad8b6b');
+    }
+    if(room.id==='shop'||room.id==='club'){
+      for(const x of [-163,163]){
+        g.fillStyle='#1a2735';g.fillRect(x-42,-61,84,108);
+        ring(x,-8,21,venue.color,2);
+      }
+    }
+    if(room.id==='arcade'&&arcade?.active){
+      const p=aimTarget();disc(p.x,p.y,19,'#b886ff');ring(p.x,p.y,10,'#fff1bf',2);
+    }
+    disc(room.x,room.y,10,'#8ef3d8');health(room.x,room.y-20,person.hp,'#80eed3',30);
+    g.restore();
+  }
+  function marker(point,text,color){
+    const r=28+Math.sin(clock*5)*4;
+    ring(point.x,point.y,r,color,2);
+    label(text,point.x,point.y-36,color);
+  }
+  function minimap(destination){
+    const mw=w<640?104:145,mh=mw*WORLD_H/WORLD_W,x=w-mw-13,y=h-mh-13;
+    const k=mw/WORLD_W;
+    g.fillStyle='#0e1821ee';g.fillRect(x,y,mw,mh);
+    g.strokeStyle='#4e626e';g.lineWidth=1;g.strokeRect(x,y,mw,mh);
+    g.fillStyle='#33475b';
+    for(const [bx,by,bw,bh] of buildings)g.fillRect(x+bx*k,y+by*k,bw*k,bh*k);
+    for(const door of Object.values(DOORS))disc(x+door.x*k,y+door.y*k,2,'#8edbd5');
+    if(destination)disc(x+destination.x*k,y+destination.y*k,3,'#ffc168');
+    if(state.stage==='event'||state.job==='run')disc(x+rival.x*k,y+rival.y*k,2.5,'#ed6e9e');
+    disc(x+person.x*k,y+person.y*k,3,'#80eed3');
+  }
+  function draw(){
+    if(room){drawRoom();return;}
+    const actor=person.inCar?car:person;
+    const targetZoom=person.inCar?.82:1.0;
+    zoom+=(targetZoom-zoom)*.085;
+    cam.x+=(actor.x+car.vx*.18*(person.inCar?1:0)-cam.x)*.10;
+    cam.y+=(actor.y+car.vy*.18*(person.inCar?1:0)-cam.y)*.10;
+    g.fillStyle='#0b131b';g.fillRect(0,0,w,h);
+    g.save();g.translate(w/2,h/2);g.scale(zoom,zoom);g.translate(-cam.x,-cam.y);
+    g.fillStyle='#233139';g.fillRect(25,25,WORLD_W-50,WORLD_H-50);
+    g.strokeStyle='#34505a';g.lineWidth=2;g.strokeRect(30,30,WORLD_W-60,WORLD_H-60);
+    g.save();g.strokeStyle='#637078';g.lineWidth=2;g.setLineDash([20,24]);
+    for(const y of [187,549,806]){g.beginPath();g.moveTo(30,y);g.lineTo(WORLD_W-32,y);g.stroke();}
+    for(const x of [365,721,1310]){g.beginPath();g.moveTo(x,30);g.lineTo(x,WORLD_H-30);g.stroke();}
+    g.restore();
+    for(const [x,y,bw,bh,name] of buildings){
+      g.fillStyle='#182630';g.fillRect(x-7,y-7,bw+14,bh+14);
+      g.fillStyle='#111927';g.fillRect(x+8,y+9,bw,bh);
+      g.fillStyle='#334359';g.fillRect(x,y,bw,bh);
+      g.strokeStyle='#50617a';g.strokeRect(x+5,y+5,bw-10,bh-10);
+      for(let i=x+14;i<x+bw-12;i+=26){g.fillStyle=(i%3===0?'#cf8769':'#6d9d9f');g.fillRect(i,y+bh-11,12,4);}
+      label(name,x+bw/2,y+bh/2,'#cddce3');
+    }
+    for(const door of Object.values(DOORS)){
+      disc(door.x,door.y,10,'#65e3cf55');disc(door.x,door.y,4,'#80eed3');
+      if(dist(person,door)<200)label(door.name+' · E',door.x,door.y-15,'#80eed3');
+    }
+    g.fillStyle='#302737';g.fillRect(875,175,350,306);
+    g.strokeStyle='#754f63';g.strokeRect(880,180,340,296);
+    ring(ARENA.x,ARENA.y,117,'#80677c',2);
+    if(state.stage==='event'){
+      if(boss.hp>0){
+        if(boss.attack==='warn'){disc(boss.x,boss.y,92,'#e04c5530');ring(boss.x,boss.y,92,'#f16c73',3);}
+        disc(boss.x,boss.y,30,'#ca5368');disc(boss.x,boss.y,19,'#492d49');disc(boss.x,boss.y,7,'#fcd076');
+        g.fillStyle='#16181d';g.fillRect(boss.x-38,boss.y-45,76,5);g.fillStyle='#ff786b';g.fillRect(boss.x-38,boss.y-45,76*Math.max(0,boss.hp)/130,5);
+      }
+      marker(ARENA,boss.hp>0?'WARDEN EVENT':'RECOVER THE CORE','#ffc168');
+      if(drops.length&&boss.hp<=0)disc(ARENA.x,ARENA.y,10+Math.sin(clock*8)*2,'#ffdc80');
+    }
+    if(state.stage==='followup'){
+      if(state.job==='run')CHECKS.forEach((p,i)=>{if(!goalIndex.has(i))marker(p,'CHECKPOINT '+(i+1),'#80eed3');});
+      else marker(state.job==='convoy'?GARAGE:ARENA,state.job==='convoy'?'JUNO’S GARAGE':'THE CORE','#ffc168');
+    }
+    for(const parkedCar of parked){
+      vehicle(parkedCar,parkedCar.owner==='silk'?'#9e9cfa':parkedCar.owner==='comet'?'#ffc168':'#758d95');
+      health(parkedCar.x,parkedCar.y-18,parkedCar.integrity,'#fcab66');
+      if(parkedCar.owner==='comet')label('COMET',parkedCar.x,parkedCar.y-24,'#ffc168');
+    }
+    vehicle(rival,state.circuit.pickedUp==='juno'?'#ffc168':'#ed6e9e');health(rival.x,rival.y-18,Math.min(rival.hp,state.people.juno.condition),'#fcab66');label('JUNO',rival.x,rival.y-25,'#ff9cbd');
+    if(state.people.silk.carMissing)disc(silk.x,silk.y,10,'#9e9cfa');
+    else vehicle(silk,state.circuit.pickedUp==='silk'?'#ffc168':'#9e9cfa');
+    health(silk.x,silk.y-18,state.people.silk.carMissing?silk.hp:state.people.silk.condition,state.people.silk.carMissing?'#80eed3':'#fcab66');label('SILK',silk.x,silk.y-25,'#c7c6ff');
+    vehicle(car,car.integrity>0?'#80e6d0':'#73787e');health(car.x,car.y-18,car.integrity,'#fcab66');
+    for(const drone of drones.filter(d=>d.hp>0)){disc(drone.x,drone.y,14,'#ea646e');disc(drone.x,drone.y,6,'#ffcd77');health(drone.x,drone.y-20,drone.hp*100/30,'#ff827a',24);}
+    if(!person.inCar){
+      disc(person.x,person.y,10,person.pulse>0?'#f0a2a4':'#8ef3d8');
+      health(person.x,person.y-23,person.hp,'#80eed3',30);
+      if(mouse){
+        const dx=cam.x+(mouse.x-w/2)/zoom-person.x,dy=cam.y+(mouse.y-h/2)/zoom-person.y,a=Math.atan2(dy,dx);
+        g.strokeStyle='#d9fbef';g.lineWidth=3;g.beginPath();g.moveTo(person.x,person.y);g.lineTo(person.x+Math.cos(a)*17,person.y+Math.sin(a)*17);g.stroke();
+      }
+    }
+    for(const b of shots)disc(b.x,b.y,b.enemy?4:3,b.enemy?'#ff866f':'#ffdf93');
+    for(const p of sparks)disc(p.x,p.y,p.t*6,p.color);
+    g.restore();
+    if(flash>0){g.fillStyle='rgba(241,97,93,'+(flash*.9)+')';g.fillRect(0,0,w,h);}
+    const destination=personalRace?RACE_ROUTE[personalRace.leg]:state.stage==='event'?ARENA:state.job==='convoy'?GARAGE:state.job==='run'?CHECKS.find((_,i)=>!goalIndex.has(i)):ARENA;
+    if(personalRace&&destination){
+      const x=w/2+(destination.x-cam.x)*zoom,y=h/2+(destination.y-cam.y)*zoom;
+      ring(x,y,45*zoom,'#80eed3',3);label('NEXT GATE',x,y-49*zoom,'#80eed3');
+    }
+    minimap(destination);
+    if(destination&&(personalRace||['event','followup'].includes(state.stage))){
+      const dx=(destination.x-cam.x)*zoom,dy=(destination.y-cam.y)*zoom;
+      if(Math.abs(dx)>w/2-43||Math.abs(dy)>h/2-43){
+        const edge=Math.min((w/2-30)/Math.max(1,Math.abs(dx)),(h/2-30)/Math.max(1,Math.abs(dy)));
+        const x=w/2+dx*edge,y=h/2+dy*edge,a=Math.atan2(dy,dx);
+        shape('#ffc168',[[x+Math.cos(a)*12,y+Math.sin(a)*12],[x+Math.cos(a+2.4)*10,y+Math.sin(a+2.4)*10],[x+Math.cos(a-2.4)*10,y+Math.sin(a-2.4)*10]]);
+      }
+    }
+  }
+  function tick(time){
+    const dt=Math.min(.027,(time-(lastTime||time))/1000);lastTime=time;
+    if(mode==='active'){
+      clock+=dt;flash=Math.max(0,flash-dt);person.pulse=Math.max(0,person.pulse-dt);
+      if(room)roomTick(dt);else if(person.inCar)drive(dt);else walk(dt);
+      if(!state.circuit.started){
+        state.circuit.started=true;
+        for(const id of Object.keys(PEOPLE))raceMemory(state,id,'race_invite','The Motor Club opened the circuit. The Comet is available for one driver.','public notice');
+        circuitNote(state,'Circuit open. Only one driver can reserve the Comet.');
+        save();
+      }
+      agents(dt);bullets(dt);
+      if(mode==='active')void schedulePlan();
+      if(mode==='active')objectives(dt);
+      for(const p of sparks){p.t-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;}
+      sparks=sparks.filter(p=>p.t>0);
+      by('message').hidden=clock>showHintUntil;
+    }
+    if(time-lastHud>100){updateHud();lastHud=time;}
+    draw();requestAnimationFrame(tick);
+  }
+  const inputs=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift',' ','f','e','p','h','g'];
+  addEventListener('keydown',event=>{
+    const key=event.key.toLowerCase();
+    if(!inputs.includes(key)||event.target instanceof HTMLButtonElement)return;
+    event.preventDefault();keys.add(key);
+    if(key==='e'&&!event.repeat)swap();
+    if(key==='h'&&!event.repeat)helpNearby();
+    if(key==='g'&&!event.repeat)useGarage();
+    if(key==='p'&&!event.repeat)togglePause();
+  });
+  addEventListener('keyup',event=>keys.delete(event.key.toLowerCase()));
+  addEventListener('blur',()=>{keys.clear();mouseDown=false;});
+  canvas.onpointermove=event=>{const box=canvas.getBoundingClientRect();mouse={x:event.clientX-box.left,y:event.clientY-box.top};};
+  canvas.onpointerdown=event=>{if(event.button===0){canvas.onpointermove(event);if(room)arcadeShot();else{mouseDown=true;shoot(false);}}};
+  addEventListener('pointerup',()=>{mouseDown=false;});
+  by('pause').onclick=togglePause;
+  by('next').onclick=nextNight;
+  by('mute').onclick=()=>{
+    muted=!muted;
+    by('mute').textContent=muted?'Unmute':'Mute';
+  };
+  by('reset').onclick=()=>{if(confirm('Clear this city save and start over?'))reset();};
+  new ResizeObserver(()=>{
+    w=canvas.clientWidth;h=canvas.clientHeight;canvas.width=w;canvas.height=h;
+  }).observe(canvas);
+  loadLevel();landing();requestAnimationFrame(tick);
+}
+</script></body></html>
+

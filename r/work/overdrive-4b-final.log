@@ -1,0 +1,32 @@
+Local Qwen is ready.
+Overdrive is running at http://127.0.0.1:18766/. Press Ctrl+C to stop.
+127.0.0.1 - - [19/Dec/2026 12:39:56] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:40:00] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You handed Juno the core after taking down the Warden. -> convoy (4.15s)
+127.0.0.1 - - [19/Dec/2026 12:40:04] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You took the core and drove off before Juno could claim it. -> run (4.14s)
+127.0.0.1 - - [19/Dec/2026 12:40:09] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: Juno got to the core first while you were still fighting. -> reclaim (4.35s)
+CPU model working set after inference: 4.08 GiB
+127.0.0.1 - - [19/Dec/2026 12:40:10] code 404, message Not Found
+127.0.0.1 - - [19/Dec/2026 12:40:10] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [19/Dec/2026 12:40:19] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:40:27] "POST /agent-plan HTTP/1.1" 200 -
+PASS unattended contention: both selected Comet acquisition, one reservation won
+127.0.0.1 - - [19/Dec/2026 12:40:36] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:40:45] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:40:54] "POST /agent-plan HTTP/1.1" 200 -
+Browser state at timeout: {"clock":30.10909999999955,"mode":"active","player":{"x":230,"y":760,"hp":100,"inCar":true,"pulse":0},"rival":{"x":1215.0817378332124,"y":832.7012134461498,"a":-0.030967287354417783,"hp":100,"stun":0,"leg":0,"planStarted":26.625899999999636,"nav":{"point":{"x":1270,"y":831},"target":{"x":1270,"y":831},"until":30.13909999999956}},"silk":{"x":665,"y":849.4236000000004,"a":-1.5707963267948966,"hp":100,"stun":0,"leg":0,"planStarted":17.309699999999857,"nav":{"point":{"x":665,"y":818},"target":{"x":665,"y":818},"until":17.55619999999986}},"circuit":{"started":true,"owner":"player","pickedUp":null,"missing":true,"entries":[],"results":[],"log":["Circuit open. Only one driver can reserve the Comet.","Juno reserved the Comet.","Someone drove the Comet out of the lot."]},"plans":[{"intent":"tune","source":"Qwen","basedOn":4,"status":"active"},{"intent":"pursue","source":"Qwen","basedOn":2,"status":"complete"}]}
+Error: Timed out waiting at Error
+    at until (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:21:39)
+    at async expect (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:58:17)
+    at async play (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:142:3)
+    at until (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:21:9)
+    at async expect (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:58:17)
+    at async play (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:142:3)
+Traceback (most recent call last):
+  File "C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\test-overdrive-local.py", line 62, in <module>
+    subprocess.run(["node.exe", str(root / "work" / "play-overdrive.cjs")], check=True)
+  File "C:\Users\Agastya\AppData\Local\Programs\Python\Python312\Lib\subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['node.exe', 'C:\\Users\\Agastya\\Documents\\Codex\\2026-12-19\\r\\work\\play-overdrive.cjs']' returned non-zero exit status 1.

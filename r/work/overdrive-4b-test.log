@@ -1,0 +1,30 @@
+Local Qwen is ready.
+Overdrive is running at http://127.0.0.1:18766/. Press Ctrl+C to stop.
+127.0.0.1 - - [19/Dec/2026 12:38:56] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:39:01] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You handed Juno the core after taking down the Warden. -> convoy (4.88s)
+127.0.0.1 - - [19/Dec/2026 12:39:05] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You took the core and drove off before Juno could claim it. -> run (4.73s)
+127.0.0.1 - - [19/Dec/2026 12:39:10] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: Juno got to the core first while you were still fighting. -> reclaim (4.33s)
+CPU model working set after inference: 4.09 GiB
+127.0.0.1 - - [19/Dec/2026 12:39:11] code 404, message Not Found
+127.0.0.1 - - [19/Dec/2026 12:39:11] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [19/Dec/2026 12:39:11] code 404, message Not Found
+127.0.0.1 - - [19/Dec/2026 12:39:11] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [19/Dec/2026 12:39:19] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:39:27] "POST /agent-plan HTTP/1.1" 200 -
+Browser state at timeout: {"clock":22.076199999999766,"mode":"active","player":{"x":230,"y":760,"hp":100,"inCar":true,"pulse":0},"rival":{"x":155,"y":765,"a":0,"hp":100,"stun":0},"silk":{"x":697.0880588693083,"y":789.9559156731249,"a":2.4233448390372634,"hp":100,"stun":0,"leg":0,"planStarted":15.07649999999993,"nav":{"point":{"x":665,"y":818},"target":{"x":665,"y":818},"until":21.156299999999778}},"circuit":{"started":true,"owner":"silk","pickedUp":null,"missing":false,"entries":[],"results":[],"log":["Circuit open. Only one driver can reserve the Comet.","Silk reserved the Comet."]},"plans":[null,{"intent":"inspect","source":"Qwen","basedOn":1,"status":"complete"}]}
+Error: Timed out waiting at Error
+    at until (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:21:39)
+    at async expect (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:58:17)
+    at async play (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:89:3)
+    at until (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:21:9)
+    at async expect (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:58:17)
+    at async play (C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\play-overdrive.cjs:89:3)
+Traceback (most recent call last):
+  File "C:\Users\Agastya\Documents\Codex\2026-12-19\r\work\test-overdrive-local.py", line 62, in <module>
+    subprocess.run(["node.exe", str(root / "work" / "play-overdrive.cjs")], check=True)
+  File "C:\Users\Agastya\AppData\Local\Programs\Python\Python312\Lib\subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['node.exe', 'C:\\Users\\Agastya\\Documents\\Codex\\2026-12-19\\r\\work\\play-overdrive.cjs']' returned non-zero exit status 1.

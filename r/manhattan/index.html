@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OVERDRIVE — Manhattan</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/examples/jsm/"
+  }
+}
+</script>
+<link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body class="loading-mode">
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay">
+    <div class="load-card">
+      <div class="eyebrow">NEW YORK CITY · REAL OPEN DATA · THREE.JS</div>
+      <h1>OVER<span>DRIVE</span> <small>MANHATTAN</small></h1>
+      <div class="load-bar"><div id="load-fill"></div></div>
+      <div id="load-status">Initializing Manhattan engine…</div>
+    </div>
+  </div>
+
+  <!-- Title Overlay -->
+  <div id="title-overlay" hidden>
+    <div class="title-card">
+      <div class="eyebrow">MANHATTAN ISLAND · REAL STREETS, BRIDGES & RIVERS</div>
+      <h1>OVER<span>DRIVE</span></h1>
+      <p>Drive a Ferrari, weave through real yellow taxis, cross the Brooklyn Bridge, race around Central Park & Times Square, and talk live with Juno, Silk, Mira & Guy powered by local Qwen 3.5 4B.</p>
+      <button id="btn-play" class="cta">Enter Manhattan</button>
+      <div class="controls-grid">
+        <span><kbd>WASD</kbd> Drive / Walk</span>
+        <span><kbd>Shift</kbd> Nitro / Sprint</span>
+        <span><kbd>Space</kbd> Drift / Handbrake</span>
+        <span><kbd>E</kbd> Enter / Exit Car</span>
+        <span><kbd>T</kbd> Talk to NPC (Qwen)</span>
+        <span><kbd>C</kbd> Cycle Car (Ferrari/Concept/Taxi/Cop)</span>
+        <span><kbd>V</kbd> Camera View</span>
+        <span><kbd>N</kbd> Toggle Day / Dusk / Night</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud">
+    <div class="hud-tl">
+      <div class="glass mission-card">
+        <div class="kicker" id="hud-borough">MIDTOWN · MANHATTAN</div>
+        <div class="title" id="hud-landmark">Times Square</div>
+        <div class="sub" id="hud-coords">40.7580° N, 73.9855° W</div>
+      </div>
+      <div id="chatter-box"></div>
+    </div>
+
+    <div class="hud-tr">
+      <div class="glass status-bar">
+        <span class="stars" id="hud-stars">☆☆☆</span>
+        <span class="badge cash" id="hud-cash">$1,250</span>
+        <span class="badge model" id="hud-ai">Checking Qwen…</span>
+      </div>
+      <div class="btn-row">
+        <button class="chip" id="btn-tp-ts">Times Sq</button>
+        <button class="chip" id="btn-tp-wtc">Wall St</button>
+        <button class="chip" id="btn-tp-cp">Central Pk</button>
+        <button class="chip" id="btn-tp-bb">Brooklyn Br</button>
+        <button class="chip" id="btn-tp-hud">Hudson R.</button>
+        <button class="chip" id="btn-time">Dusk</button>
+        <button class="chip" id="btn-car">Car [C]</button>
+        <button class="chip" id="btn-cam">Cam [V]</button>
+      </div>
+    </div>
+
+    <div class="hud-bl">
+      <div class="minimap-wrap">
+        <canvas id="minimap" width="186" height="186"></canvas>
+        <div id="minimap-label">MANHATTAN</div>
+      </div>
+    </div>
+
+    <div class="hud-bc">
+      <div id="toast"></div>
+      <div id="prompt" hidden></div>
+    </div>
+
+    <div class="hud-br">
+      <div class="glass speed-card">
+        <div class="speed-row">
+          <span id="hud-speed">0</span>
+          <small id="hud-unit">KM/H</small>
+          <span class="car-tag" id="hud-car">FERRARI 458</span>
+        </div>
+        <div class="meter"><label>NITRO</label><div class="track"><div id="bar-nitro"></div></div></div>
+        <div class="meter"><label>FPS</label><span id="hud-fps">—</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live NPC Chat Modal (Qwen 4B) -->
+  <div id="chat-modal" hidden>
+    <div class="glass chat-card">
+      <div class="chat-head">
+        <div>
+          <strong id="chat-name">Juno</strong>
+          <span id="chat-mood" class="mood-tag">confident</span>
+        </div>
+        <button class="chip" id="btn-chat-close">Close [Esc]</button>
+      </div>
+      <div id="chat-thought" class="chat-thought"></div>
+      <div id="chat-log"></div>
+      <form id="chat-form">
+        <input id="chat-input" type="text" placeholder="Say anything to them…" autocomplete="off" />
+        <button type="submit" class="cta small">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="npc-labels"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,621 @@
+// Overdrive: Manhattan Edition — Main Game Entry (Three.js r188 + real NYC Open Data + Qwen 3.5 4B)
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+import { LANDMARKS, latLonToWorld, worldToLatLon, getDistrictAt } from './config.js';
+import { QwenClient } from './qwen.js';
+import { buildManhattanWorld } from './world.js';
+import { VehicleSystem } from './vehicles.js';
+import { CharacterSystem } from './characters.js';
+
+const $ = (id) => document.getElementById(id);
+
+function setProgress(pct, msg) {
+  const fill = $('load-fill');
+  const txt = $('load-status');
+  if (fill) fill.style.width = `${Math.max(4, Math.min(100, Math.round(pct)))}%`;
+  if (txt && msg) txt.textContent = msg;
+}
+
+let toastUntil = 0;
+function toast(msg, secs = 3.0) {
+  const el = $('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  toastUntil = performance.now() + secs * 1000;
+}
+
+// --- Core Renderer & Post-Processing ---
+const canvas = $('game-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const glCtx = renderer.getContext();
+const dbgInfo = glCtx.getExtension('WEBGL_debug_renderer_info');
+const gpuName = dbgInfo ? String(glCtx.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : '';
+const isIntegrated = /intel|uhd|iris|swiftshader/i.test(gpuName);
+renderer.setPixelRatio(isIntegrated ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap; // r188 soft shadow map
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.25, 9500);
+camera.position.set(18, 22, 55);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.22, // crisp selective glow strength
+  0.38, // radius
+  0.96, // high threshold so daylight/roads never wash out
+);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+// Shared singleton GLTFLoader with Draco + Meshopt
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('./vendor/three/examples/jsm/libs/draco/gltf/');
+const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(dracoLoader);
+if (MeshoptDecoder) {
+  gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+}
+
+// --- Game State ---
+const qwen = new QwenClient();
+let world = null;
+let vehicles = null;
+let characters = null;
+let minimapImg = null;
+let mode = 'loading'; // 'loading' | 'title' | 'play' | 'chat'
+let inCar = true;
+let camMode = 0; // 0: chase, 1: wide chase, 2: helicopter skyline
+let camYawOffset = 0;
+let camPitch = 0.24;
+let camZoom = 1.0;
+let dragging = false;
+let lastMouseX = 0;
+let lastMouseY = 0;
+let timeIdx = 0;
+const TIME_MODES = ['dusk', 'night', 'day'];
+const keys = new Set();
+let activeChatNpc = null;
+let chatterItems = [];
+let nextGossipAt = 12;
+let hudAccum = 0;
+let fpsFrames = 0;
+let fpsTimer = 0;
+let currentFps = 0;
+let currentCamPos = new THREE.Vector3(18, 22, 55);
+let currentLookAt = new THREE.Vector3(0, 2, 0);
+let currentCamYaw = Math.PI;
+let elapsed = 0;
+
+function addChatter(npc, text, thought) {
+  if (!text) return;
+  const dup = chatterItems.find((c) => c.id === npc.id && c.text === text);
+  if (dup) {
+    dup.until = elapsed + 14;
+    return;
+  }
+  chatterItems.unshift({ id: npc.id, name: npc.name, color: npc.color, text, thought, until: elapsed + 14 });
+  chatterItems = chatterItems.slice(0, 3);
+  renderChatter();
+}
+
+function renderChatter() {
+  const box = $('chatter-box');
+  if (!box) return;
+  const live = chatterItems.filter((c) => elapsed < c.until);
+  box.replaceChildren(...live.map((item) => {
+    const div = document.createElement('div');
+    div.className = 'chatter-item';
+    div.style.borderLeft = `3px solid ${item.color}`;
+    const st = document.createElement('strong');
+    st.style.color = item.color;
+    st.textContent = item.name;
+    const tx = document.createElement('span');
+    tx.textContent = item.text;
+    div.append(st, tx);
+    if (item.thought) {
+      const th = document.createElement('span');
+      th.className = 'thought';
+      th.textContent = `“${item.thought}”`;
+      div.append(th);
+    }
+    return div;
+  }));
+}
+
+function teleportTo(lmKey) {
+  const lm = LANDMARKS[lmKey];
+  if (!lm || !vehicles || !characters) return;
+  const p = latLonToWorld(lm.lat, lm.lon);
+  const res = world.resolveCircle(p.x, p.z, 2.2);
+  vehicles.teleportPlayerCar(res.x, res.z, lm.yaw);
+  characters.placePlayer(res.x + 2.8, res.z, lm.yaw);
+  toast(`Teleported to ${lm.name}`, 2.4);
+  if (mode === 'title') enterPlay();
+}
+
+function cycleTimeOfDay() {
+  timeIdx = (timeIdx + 1) % TIME_MODES.length;
+  const m = TIME_MODES[timeIdx];
+  world?.setTimeOfDay(m);
+  vehicles?.setNightMode(m !== 'day');
+  bloomPass.strength = m === 'night' ? 0.30 : m === 'dusk' ? 0.22 : 0.08;
+  bloomPass.threshold = m === 'day' ? 1.15 : 0.95;
+  const label = m[0].toUpperCase() + m.slice(1);
+  if ($('btn-time')) $('btn-time').textContent = label;
+  toast(`Lighting: ${label} in Manhattan`, 2.0);
+}
+
+function enterPlay() {
+  mode = 'play';
+  document.body.classList.remove('title-mode', 'loading-mode');
+  if ($('title-overlay')) $('title-overlay').hidden = true;
+  toast('Welcome to Manhattan! [C] Switch Car · [T] Talk · [V] Cam · [N] Time', 4.5);
+}
+
+function openChat(npc) {
+  if (!npc) return;
+  activeChatNpc = npc;
+  mode = 'chat';
+  keys.clear();
+  const st = qwen.getState(npc);
+  $('chat-name').textContent = npc.name;
+  $('chat-name').style.color = npc.color;
+  $('chat-mood').textContent = st.mood;
+  $('chat-thought').textContent = st.thought ? `“${st.thought}”` : '';
+  const log = $('chat-log');
+  log.replaceChildren(...st.history.map((m) => {
+    const d = document.createElement('div');
+    d.className = `chat-msg ${m.role === 'user' ? 'user' : 'npc'}`;
+    d.textContent = m.content;
+    return d;
+  }));
+  $('chat-modal').hidden = false;
+  setTimeout(() => $('chat-input')?.focus(), 40);
+}
+
+function closeChat() {
+  activeChatNpc = null;
+  $('chat-modal').hidden = true;
+  $('chat-input')?.blur();
+  if (mode === 'chat') mode = 'play';
+}
+
+function drawMinimap(px, pz, pyaw) {
+  const mc = $('minimap');
+  if (!mc || !minimapImg || !world) return;
+  const ctx = mc.getContext('2d');
+  const w = mc.width;
+  const h = mc.height;
+  const b = world.manifest.bounds;
+  ctx.fillStyle = '#09162a';
+  ctx.fillRect(0, 0, w, h);
+
+  // Crop ~1200m × 1200m around player onto minimap!
+  const iw = minimapImg.naturalWidth || 1024;
+  const ih = minimapImg.naturalHeight || 1024;
+  const spanX = b.maxX - b.minX;
+  const spanZ = b.maxZ - b.minZ;
+  const viewM = camMode === 2 ? 2600 : 1200;
+  const sx = ((px - viewM * 0.5 - b.minX) / spanX) * iw;
+  const sy = ((pz - viewM * 0.5 - b.minZ) / spanZ) * ih;
+  const sw = (viewM / spanX) * iw;
+  const sh = (viewM / spanZ) * ih;
+  ctx.drawImage(minimapImg, sx, sy, sw, sh, 0, 0, w, h);
+
+  const worldToMM = (wx, wz) => [
+    ((wx - (px - viewM * 0.5)) / viewM) * w,
+    ((wz - (pz - viewM * 0.5)) / viewM) * h,
+  ];
+
+  // Draw AI NPC dots
+  if (characters) {
+    for (const n of characters.getNPCs()) {
+      const [mx, my] = worldToMM(n.x, n.z);
+      if (mx < 0 || mx > w || my < 0 || my > h) continue;
+      ctx.fillStyle = n.color || '#ff5ca8';
+      ctx.beginPath();
+      ctx.arc(mx, my, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+
+  // Player directional chevron
+  ctx.save();
+  ctx.translate(w * 0.5, h * 0.5);
+  ctx.rotate(-pyaw + Math.PI);
+  ctx.fillStyle = '#5ef2df';
+  ctx.beginPath();
+  ctx.moveTo(0, -7);
+  ctx.lineTo(5, 6);
+  ctx.lineTo(0, 3);
+  ctx.lineTo(-5, 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function updateHUD(dt, carState, pState) {
+  hudAccum += dt;
+  if (hudAccum < 0.08) return;
+  hudAccum = 0;
+
+  const fx = inCar ? carState.x : pState.x;
+  const fz = inCar ? carState.z : pState.z;
+  const fyaw = inCar ? carState.yaw : pState.yaw;
+
+  const dist = getDistrictAt(fx, fz);
+  const ll = worldToLatLon(fx, fz);
+  $('hud-borough').textContent = dist.borough;
+  $('hud-landmark').textContent = dist.name;
+  $('hud-coords').textContent = `${ll.lat.toFixed(4)}° N, ${Math.abs(ll.lon).toFixed(4)}° W`;
+  $('minimap-label').textContent = dist.name.toUpperCase();
+
+  $('hud-speed').textContent = inCar ? Math.round(Math.abs(carState.speed || 0) * 3.6) : Math.round((pState.speed || 0) * 3.6);
+  $('hud-unit').textContent = 'KM/H';
+  $('hud-car').textContent = inCar ? (carState.spec?.name || 'CAR') : 'ON FOOT';
+  $('bar-nitro').style.width = `${Math.round(carState.nitro ?? 100)}%`;
+  $('hud-fps').textContent = currentFps ? `${currentFps}` : '—';
+  $('hud-ai').textContent = qwen.model;
+
+  // Contextual prompt
+  const promptEl = $('prompt');
+  if (mode === 'play' && characters) {
+    const nearNpc = characters.getNearestNPC(fx, fz, 18);
+    const hints = [];
+    if (nearNpc) hints.push(`<kbd>T</kbd> Talk to ${nearNpc.name}`);
+    if (!inCar) {
+      const dCar = Math.hypot(carState.x - pState.x, carState.z - pState.z);
+      if (dCar < 8.5) hints.push(`<kbd>E</kbd> Enter ${carState.spec?.name || 'Car'}`);
+    } else if ((Math.abs(carState.speed || 0)) < 12) {
+      hints.push('<kbd>E</kbd> Step Out');
+    }
+    if (hints.length) {
+      promptEl.innerHTML = hints.join(' &nbsp;·&nbsp; ');
+      promptEl.hidden = false;
+    } else {
+      promptEl.hidden = true;
+    }
+  } else {
+    promptEl.hidden = true;
+  }
+
+  if (toastUntil && performance.now() > toastUntil) {
+    $('toast')?.classList.remove('show');
+    toastUntil = 0;
+  }
+  drawMinimap(fx, fz, fyaw);
+  renderChatter();
+}
+
+function updateCamera(dt, carState, pState) {
+  if (mode === 'title') {
+    // Sweeping dusk helicopter flyover orbiting Times Square & Midtown!
+    const a = elapsed * 0.14;
+    const rad = 185;
+    camera.position.set(Math.cos(a) * rad, 118 + Math.sin(elapsed * 0.35) * 18, Math.sin(a) * rad);
+    camera.lookAt(0, 48, 0);
+    currentCamYaw = Math.atan2(-camera.position.x, -camera.position.z);
+    return;
+  }
+
+  const targetObj = inCar ? carState : pState;
+  if (mode === 'chat' && activeChatNpc) {
+    const dirX = Math.sin(activeChatNpc.yaw || 0);
+    const dirZ = Math.cos(activeChatNpc.yaw || 0);
+    const wantP = new THREE.Vector3(activeChatNpc.x + dirX * 4.2 + dirZ * 1.1, 2.25, activeChatNpc.z + dirZ * 4.2 - dirX * 1.1);
+    const wantL = new THREE.Vector3(activeChatNpc.x, 1.55, activeChatNpc.z);
+    currentCamPos.lerp(wantP, Math.min(1, dt * 5));
+    currentLookAt.lerp(wantL, Math.min(1, dt * 5));
+    camera.position.copy(currentCamPos);
+    camera.lookAt(currentLookAt);
+    return;
+  }
+
+  const baseYaw = (inCar ? carState.yaw : currentCamYaw) + camYawOffset;
+  let dist = (inCar ? 9.5 : 5.2) * camZoom;
+  let height = (inCar ? 3.8 : 2.3) + camPitch * 6.5;
+  let lookY = inCar ? 1.35 : 1.45;
+  if (camMode === 1) {
+    dist = (inCar ? 16.5 : 9.0) * camZoom;
+    height = (inCar ? 7.2 : 4.6) + camPitch * 8.0;
+  } else if (camMode === 2) {
+    dist = 140 * camZoom;
+    height = 175 * camZoom;
+    lookY = 12;
+  }
+
+  const speed = inCar ? Math.abs(carState.speed || 0) : 0;
+  if (camMode !== 2) {
+    dist += Math.min(4.2, speed * 0.055);
+    const wantFov = (inCar && keys.has('ShiftLeft') && keys.has('KeyW')) ? 68 : 58;
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 5);
+    camera.updateProjectionMatrix();
+  }
+
+  const yawForCam = inCar ? carState.yaw + camYawOffset : Math.PI + camYawOffset;
+  const cx = targetObj.x - Math.sin(yawForCam) * dist;
+  const cz = targetObj.z - Math.cos(yawForCam) * dist;
+  const cy = height;
+
+  // Ray-step camera against Manhattan buildings so it NEVER clips inside a wall!
+  let safeX = cx;
+  let safeZ = cz;
+  let safeY = Math.max(1.4, cy);
+  if (camMode !== 2 && world?.resolveCircle) {
+    for (let s = 1; s <= 6; s++) {
+      const t = s / 6;
+      const sx = targetObj.x + (cx - targetObj.x) * t;
+      const sz = targetObj.z + (cz - targetObj.z) * t;
+      const hit = world.resolveCircle(sx, sz, 2.2);
+      if (hit.hit) {
+        const prev = Math.max(0.28, (s - 1) / 6);
+        safeX = targetObj.x + (cx - targetObj.x) * prev;
+        safeZ = targetObj.z + (cz - targetObj.z) * prev;
+        safeY = Math.max(safeY, 4.2 + (1 - prev) * 4.5);
+        break;
+      }
+    }
+  }
+  const wantPos = new THREE.Vector3(safeX, safeY, safeZ);
+  const wantLook = new THREE.Vector3(
+    targetObj.x + (inCar ? Math.sin(carState.yaw) * 4.5 : 0),
+    lookY,
+    targetObj.z + (inCar ? Math.cos(carState.yaw) * 4.5 : 0),
+  );
+
+  const k = Math.min(1, dt * (camMode === 2 ? 4.0 : 8.5));
+  currentCamPos.lerp(wantPos, k);
+  currentLookAt.lerp(wantLook, k);
+  camera.position.copy(currentCamPos);
+  camera.lookAt(currentLookAt);
+  currentCamYaw = yawForCam;
+}
+
+async function runGossipTick(carState, pState) {
+  if (!characters || elapsed < nextGossipAt || mode !== 'play') return;
+  nextGossipAt = elapsed + 22;
+  const npcs = characters.getNPCs();
+  if (!npcs.length) return;
+  const pick = npcs[Math.floor(Math.random() * npcs.length)];
+  const fx = inCar ? carState.x : pState.x;
+  const fz = inCar ? carState.z : pState.z;
+  const dist = getDistrictAt(fx, fz);
+  const res = await qwen.think(pick, `${dist.name}, Manhattan (${TIME_MODES[timeIdx]})`);
+  if (res && res.say) {
+    addChatter(pick, res.say, res.thought);
+    characters.setNPCBubble(pick.id, res.say, res.mood);
+  }
+}
+
+// --- Wire Events ---
+window.addEventListener('resize', () => {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
+});
+
+window.addEventListener('keydown', (e) => {
+  if (document.activeElement?.id === 'chat-input') {
+    if (e.code === 'Escape') closeChat();
+    return;
+  }
+  keys.add(e.code);
+  if (e.code === 'Space' && mode === 'play') e.preventDefault();
+  if (mode !== 'play') return;
+
+  if (e.code === 'KeyE') {
+    const car = vehicles.getPlayerCar();
+    const pl = characters.getPlayer();
+    if (inCar) {
+      inCar = false;
+      const sx = car.x - Math.cos(car.yaw) * 2.4;
+      const sz = car.z + Math.sin(car.yaw) * 2.4;
+      const res = world.resolveCircle(sx, sz, 0.5);
+      characters.placePlayer(res.x, res.z, car.yaw);
+      toast('Stepped out onto Manhattan streets [E to re-enter]', 2.2);
+    } else if (Math.hypot(car.x - pl.x, car.z - pl.z) < 9.0) {
+      inCar = true;
+      toast(`Back inside ${car.spec?.name || 'car'}`, 1.8);
+    }
+  } else if (e.code === 'KeyC') {
+    vehicles.cyclePlayerCar();
+    const car = vehicles.getPlayerCar();
+    toast(`Switched to ${car.spec?.name || 'Vehicle'}`, 2.0);
+  } else if (e.code === 'KeyV') {
+    camMode = (camMode + 1) % 3;
+    camYawOffset = 0;
+    toast(['Chase Camera', 'Wide Chase', 'Manhattan Helicopter'][camMode], 1.8);
+  } else if (e.code === 'KeyN') {
+    cycleTimeOfDay();
+  } else if (e.code === 'KeyT') {
+    const car = vehicles.getPlayerCar();
+    const pl = characters.getPlayer();
+    const fx = inCar ? car.x : pl.x;
+    const fz = inCar ? car.z : pl.z;
+    const near = characters.getNearestNPC(fx, fz, 26);
+    if (near) openChat(near);
+    else toast('Move closer to Juno, Silk, Mira, or Guy to talk [T]', 2.2);
+  }
+});
+
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+
+canvas.addEventListener('mousedown', (e) => {
+  if (mode !== 'play') return;
+  dragging = true;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+});
+window.addEventListener('mouseup', () => { dragging = false; });
+window.addEventListener('mousemove', (e) => {
+  if (!dragging || mode !== 'play') return;
+  const dx = e.clientX - lastMouseX;
+  const dy = e.clientY - lastMouseY;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+  camYawOffset -= dx * 0.0055;
+  camPitch = Math.max(-0.08, Math.min(0.95, camPitch + dy * 0.0035));
+});
+canvas.addEventListener('wheel', (e) => {
+  if (mode !== 'play') return;
+  camZoom = Math.max(0.6, Math.min(2.4, camZoom + e.deltaY * 0.0008));
+}, { passive: true });
+
+// UI Buttons
+$('btn-play')?.addEventListener('click', enterPlay);
+$('btn-tp-ts')?.addEventListener('click', () => teleportTo('timesSquare'));
+$('btn-tp-wtc')?.addEventListener('click', () => teleportTo('wallStreet'));
+$('btn-tp-cp')?.addEventListener('click', () => teleportTo('centralPark'));
+$('btn-tp-bb')?.addEventListener('click', () => teleportTo('brooklynBridge'));
+$('btn-tp-hud')?.addEventListener('click', () => teleportTo('hudsonPier'));
+$('btn-time')?.addEventListener('click', cycleTimeOfDay);
+$('btn-car')?.addEventListener('click', () => { vehicles?.cyclePlayerCar(); toast(`Switched to ${vehicles?.getPlayerCar()?.spec?.name}`, 2.0); });
+$('btn-cam')?.addEventListener('click', () => { camMode = (camMode + 1) % 3; });
+$('btn-chat-close')?.addEventListener('click', closeChat);
+
+$('chat-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!activeChatNpc) return;
+  const inp = $('chat-input');
+  const msg = inp.value.trim();
+  if (!msg) return;
+  inp.value = '';
+  const log = $('chat-log');
+  const um = document.createElement('div');
+  um.className = 'chat-msg user';
+  um.textContent = msg;
+  log.append(um);
+  log.scrollTop = log.scrollHeight;
+  const npc = activeChatNpc;
+  const car = vehicles.getPlayerCar();
+  const dist = getDistrictAt(car.x, car.z);
+  try {
+    const res = await qwen.chat(npc, msg, `${dist.name}, Manhattan`);
+    const nm = document.createElement('div');
+    nm.className = 'chat-msg npc';
+    nm.textContent = res.reply;
+    log.append(nm);
+    log.scrollTop = log.scrollHeight;
+    $('chat-mood').textContent = res.mood;
+    $('chat-thought').textContent = res.thought ? `“${res.thought}”` : '';
+    addChatter(npc, res.reply, res.thought);
+    characters.setNPCBubble(npc.id, res.reply, res.mood);
+  } catch {
+    toast('Chat request failed — check Qwen 4B server.', 3.0);
+  }
+});
+
+// --- Boot Sequence ---
+async function boot() {
+  try {
+    setProgress(8, 'Loading Manhattan terrain, rivers & landmarks…');
+    minimapImg = new Image();
+    minimapImg.src = './assets/data/minimap.png';
+
+    world = await buildManhattanWorld(scene, renderer, gltfLoader, (frac, msg) => {
+      setProgress(10 + frac * 55, msg || 'Streaming Manhattan city chunks…');
+    });
+    world.setTimeOfDay('dusk');
+
+    setProgress(68, 'Loading Ferrari 458, Hyper Concept, NYC taxis & traffic…');
+    vehicles = new VehicleSystem(scene, gltfLoader, world);
+    await vehicles.init((frac, msg) => setProgress(68 + frac * 15, msg || 'Loading vehicles…'));
+    vehicles.setNightMode(true);
+
+    // Spawn player in Times Square right on Broadway / 7th Ave!
+    const ts = latLonToWorld(LANDMARKS.timesSquare.lat, LANDMARKS.timesSquare.lon);
+    const tsClear = world.resolveCircle(ts.x, ts.z, 2.5);
+    vehicles.spawnPlayerCar(0, tsClear.x, tsClear.z, LANDMARKS.timesSquare.yaw);
+
+    setProgress(85, 'Loading rigged characters (Juno, Silk, Mira, Guy) & pedestrians…');
+    characters = new CharacterSystem(scene, gltfLoader, world, qwen);
+    await characters.init((frac, msg) => setProgress(85 + frac * 12, msg || 'Loading characters…'));
+    characters.placePlayer(tsClear.x + 2.8, tsClear.z, LANDMARKS.timesSquare.yaw);
+
+    setProgress(98, 'Checking local Qwen 3.5 4B AI backend…');
+    await qwen.checkHealth();
+    setInterval(() => { qwen.checkHealth(); }, 10000);
+
+    setProgress(100, 'Manhattan ready!');
+    $('loading-overlay').hidden = true;
+    $('title-overlay').hidden = false;
+    document.body.classList.remove('loading-mode');
+    document.body.classList.add('title-mode');
+    mode = 'title';
+
+    let last = performance.now();
+    function frame(now) {
+      requestAnimationFrame(frame);
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      elapsed += dt;
+
+      fpsFrames++;
+      fpsTimer += dt;
+      if (fpsTimer >= 0.5) {
+        currentFps = Math.round(fpsFrames / fpsTimer);
+        fpsFrames = 0;
+        fpsTimer = 0;
+      }
+
+      try {
+        const input = mode === 'play' ? {
+          forward: keys.has('KeyW') || keys.has('ArrowUp'),
+          back: keys.has('KeyS') || keys.has('ArrowDown'),
+          left: keys.has('KeyA') || keys.has('ArrowLeft'),
+          right: keys.has('KeyD') || keys.has('ArrowRight'),
+          handbrake: keys.has('Space'),
+          nitro: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+          keys,
+        } : { forward: false, back: false, left: false, right: false, handbrake: false, nitro: false, keys: new Set() };
+
+        const carState = vehicles.getPlayerCar();
+        const pState = characters.getPlayer();
+        const fx = inCar ? carState.x : pState.x;
+        const fz = inCar ? carState.z : pState.z;
+
+        vehicles.update(dt, elapsed, input, mode === 'play' && inCar, { x: fx, z: fz });
+        const curCar = vehicles.getPlayerCar();
+        characters.update(dt, elapsed, inCar, input, currentCamYaw, { x: fx, z: fz });
+        const curPl = characters.getPlayer();
+
+        world.update(dt, inCar ? curCar.x : curPl.x, inCar ? curCar.z : curPl.z);
+        updateCamera(dt, curCar, curPl);
+        characters.updateLabels(camera, window.innerWidth, window.innerHeight);
+        updateHUD(dt, curCar, curPl);
+        void runGossipTick(curCar, curPl);
+
+        composer.render();
+      } catch (err) {
+        console.error('Manhattan frame error:', err);
+      }
+    }
+    requestAnimationFrame(frame);
+  } catch (err) {
+    console.error('Manhattan boot error:', err);
+    setProgress(100, `Boot error: ${err?.message || err}`);
+  }
+}
+
+boot();

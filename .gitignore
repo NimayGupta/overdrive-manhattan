@@ -1,0 +1,16 @@
+# Local Qwen LLM weights & runtime (>100 MB GitHub limit — see QWEN_SETUP.md)
+r/work/qwen/
+
+# Local Edge test profiles (contain browser cookies / session tokens)
+r/work/edge-*/
+
+# Python virtualenv (recreate from r/manhattan/requirements.txt)
+r/manhattan/.venv/
+.venv/
+
+# Caches & OS junk
+__pycache__/
+*.pyc
+*.part
+.DS_Store
+Thumbs.db

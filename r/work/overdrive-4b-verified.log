@@ -1,0 +1,21 @@
+Local Qwen is ready.
+Overdrive is running at http://127.0.0.1:18766/. Press Ctrl+C to stop.
+127.0.0.1 - - [19/Dec/2026 12:41:28] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:41:32] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You handed Juno the core after taking down the Warden. -> convoy (4.25s)
+127.0.0.1 - - [19/Dec/2026 12:41:37] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You took the core and drove off before Juno could claim it. -> run (4.16s)
+127.0.0.1 - - [19/Dec/2026 12:41:41] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: Juno got to the core first while you were still fighting. -> reclaim (4.26s)
+CPU model working set after inference: 4.09 GiB
+127.0.0.1 - - [19/Dec/2026 12:41:42] code 404, message Not Found
+127.0.0.1 - - [19/Dec/2026 12:41:42] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [19/Dec/2026 12:41:42] code 404, message Not Found
+127.0.0.1 - - [19/Dec/2026 12:41:42] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [19/Dec/2026 12:41:51] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:41:59] "POST /agent-plan HTTP/1.1" 200 -
+PASS unattended contention: both selected Comet acquisition, one reservation won
+127.0.0.1 - - [19/Dec/2026 12:42:10] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:42:19] "POST /agent-plan HTTP/1.1" 200 -
+PASS witnessed theft after reload: Juno pursue / Silk pursue
+PASS four walk-in interiors and activities, independent driver/car HP readouts

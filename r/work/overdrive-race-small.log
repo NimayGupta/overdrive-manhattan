@@ -1,0 +1,22 @@
+Local Qwen is ready.
+Overdrive is running at http://127.0.0.1:18766/. Press Ctrl+C to stop.
+127.0.0.1 - - [19/Dec/2026 12:37:19] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:20] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You handed Juno the core after taking down the Warden. -> convoy (1.19s)
+127.0.0.1 - - [19/Dec/2026 12:37:20] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: You took the core and drove off before Juno could claim it. -> run (0.51s)
+127.0.0.1 - - [19/Dec/2026 12:37:21] "POST /decision HTTP/1.1" 200 -
+PASS real Qwen: Juno got to the core first while you were still fighting. -> run (0.50s)
+127.0.0.1 - - [19/Dec/2026 12:37:22] code 404, message Not Found
+127.0.0.1 - - [19/Dec/2026 12:37:22] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [19/Dec/2026 12:37:22] code 404, message Not Found
+127.0.0.1 - - [19/Dec/2026 12:37:22] "GET /favicon.ico HTTP/1.1" 404 -
+127.0.0.1 - - [19/Dec/2026 12:37:24] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:27] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:29] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:32] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:34] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:39] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:43] "POST /agent-plan HTTP/1.1" 200 -
+127.0.0.1 - - [19/Dec/2026 12:37:46] "POST /agent-plan HTTP/1.1" 200 -
+PASS full unattended race: [{"id":"juno","car":"comet"},{"id":"silk","car":"garage spare"}]

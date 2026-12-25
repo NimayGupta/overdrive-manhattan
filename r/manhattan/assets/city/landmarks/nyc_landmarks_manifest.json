@@ -1,0 +1,1215 @@
+[
+  {
+    "slug": "empire-state-building",
+    "file": "./assets/city/landmarks/empire-state-building.glb",
+    "meta": {
+      "id": "empire-state-building",
+      "model": "empire-state-building",
+      "name": "Empire State Building",
+      "lng": -73.9859714,
+      "lat": 40.7485288,
+      "bearing": 29,
+      "minzoom": 13,
+      "wikidata": "Q9188",
+      "replaces": [
+        "way/34633854",
+        "way/137425125",
+        "way/137425127",
+        "way/137425128",
+        "way/137425129",
+        "way/137425131",
+        "way/137425133",
+        "way/137425142",
+        "way/137425144",
+        "way/137425145",
+        "way/265932618"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "chrysler-building",
+    "file": "./assets/city/landmarks/chrysler-building.glb",
+    "meta": {
+      "id": "chrysler-building",
+      "model": "chrysler-building",
+      "name": "Chrysler Building",
+      "lng": -73.9752851,
+      "lat": 40.75151,
+      "bearing": 29,
+      "minzoom": 13,
+      "wikidata": "Q11274",
+      "replaces": [
+        "way/42500770",
+        "way/196647416",
+        "way/196647417",
+        "way/196647423",
+        "way/260904068",
+        "way/260904069",
+        "way/260904070",
+        "way/260904071",
+        "way/260904072",
+        "way/260904073",
+        "way/260904074",
+        "way/260904075",
+        "way/260904077",
+        "way/260904078",
+        "way/260904079",
+        "way/260904080",
+        "way/260904081",
+        "way/260904082",
+        "way/260904084",
+        "way/260904086",
+        "way/260904088",
+        "way/260904089",
+        "way/260904090",
+        "way/260904091",
+        "way/260904092",
+        "way/260904093",
+        "way/260904094",
+        "way/260904095",
+        "way/260904096",
+        "way/260904097",
+        "way/260904098",
+        "way/260904100",
+        "way/260904101",
+        "way/260904104",
+        "way/260904105",
+        "way/260904107",
+        "way/260904108",
+        "way/260904109",
+        "way/260904110",
+        "way/260904111",
+        "way/260904112",
+        "way/260904113",
+        "way/260904114",
+        "way/260914102",
+        "way/260914103",
+        "way/260914104",
+        "way/260914105",
+        "way/260914106",
+        "way/260914108",
+        "way/260914109",
+        "way/260914110",
+        "way/260914111",
+        "way/260914112",
+        "way/260914114",
+        "way/260914115",
+        "way/260914116",
+        "way/260914117",
+        "way/260914118",
+        "way/260914119",
+        "way/260914120",
+        "way/260914121",
+        "way/260914122",
+        "way/260914123",
+        "way/260914124",
+        "way/260914125",
+        "way/260914126",
+        "way/260914127",
+        "way/260914128",
+        "way/260914129",
+        "way/260914130",
+        "way/260914131",
+        "way/260914132",
+        "way/260914133",
+        "way/260914134",
+        "way/260914135",
+        "way/260914136",
+        "way/260914137",
+        "way/260914138",
+        "way/260914141",
+        "way/260914143",
+        "way/1582205221"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "30-rockefeller-plaza",
+    "file": "./assets/city/landmarks/30-rockefeller-plaza.glb",
+    "meta": {
+      "id": "30-rockefeller-plaza",
+      "name": "30 Rockefeller Plaza",
+      "model": "30-rockefeller-plaza",
+      "lng": -73.9796355,
+      "lat": 40.7591554,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q680614",
+      "replaces": [
+        "way/487519790",
+        "way/771918436",
+        "way/145341279",
+        "way/145341265",
+        "way/145341264",
+        "way/145341294",
+        "way/145341256",
+        "way/145341286",
+        "way/145341288",
+        "way/145341276",
+        "way/145341282",
+        "way/145341268",
+        "way/145341275",
+        "way/145341266",
+        "way/145341259"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "56-leonard",
+    "file": "./assets/city/landmarks/56-leonard.glb",
+    "meta": {
+      "id": "56-leonard",
+      "name": "56 Leonard Street",
+      "model": "56-leonard",
+      "lng": -74.0062596,
+      "lat": 40.7176453,
+      "bearing": 31,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q244358",
+      "replaces": [
+        "way/261499928"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "statue-of-liberty",
+    "file": "./assets/city/landmarks/statue-of-liberty.glb",
+    "meta": {
+      "id": "statue-of-liberty",
+      "name": "Statue of Liberty",
+      "model": "statue-of-liberty",
+      "lng": -74.0445317,
+      "lat": 40.6892527,
+      "bearing": 327,
+      "elevation": 10,
+      "minzoom": 13,
+      "wikidata": "Q9202",
+      "replaces": [
+        "way/229651143",
+        "way/229651144",
+        "way/229651145",
+        "way/229651146",
+        "way/229651147"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-brooklyn-bridge",
+    "file": "./assets/city/landmarks/nyc-brooklyn-bridge.glb",
+    "meta": {
+      "id": "nyc-brooklyn-bridge",
+      "name": "Brooklyn Bridge",
+      "model": "nyc-brooklyn-bridge",
+      "lng": -73.9963446,
+      "lat": 40.7056859,
+      "bearing": 316.18,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q125006",
+      "replaces": [
+        "way/375157262",
+        "way/1255363983",
+        "way/317352708",
+        "way/888759002",
+        "way/1255363984"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-manhattan-bridge",
+    "file": "./assets/city/landmarks/nyc-manhattan-bridge.glb",
+    "meta": {
+      "id": "nyc-manhattan-bridge",
+      "name": "Manhattan Bridge",
+      "model": "nyc-manhattan-bridge",
+      "lng": -73.9904569,
+      "lat": 40.7069504,
+      "bearing": 337.02,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q125050",
+      "replaces": [
+        "relation/17233746",
+        "way/317352033",
+        "way/1255353996",
+        "way/1016640944",
+        "way/1255353997",
+        "way/1255353998",
+        "way/1255353999",
+        "way/1255354000",
+        "way/1017507380",
+        "way/1255354001",
+        "way/1255354002",
+        "way/1252123716"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-williamsburg-bridge",
+    "file": "./assets/city/landmarks/nyc-williamsburg-bridge.glb",
+    "meta": {
+      "id": "nyc-williamsburg-bridge",
+      "name": "Williamsburg Bridge",
+      "model": "nyc-williamsburg-bridge",
+      "lng": -73.9721393,
+      "lat": 40.7135762,
+      "bearing": 291.8,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q125068",
+      "replaces": [
+        "way/533212910",
+        "way/1016434034",
+        "way/1016434035",
+        "way/279593081",
+        "way/1016434036"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-oculus",
+    "file": "./assets/city/landmarks/nyc-oculus.glb",
+    "meta": {
+      "id": "nyc-oculus",
+      "name": "The Oculus",
+      "model": "nyc-oculus",
+      "lng": -74.011413,
+      "lat": 40.7115445,
+      "bearing": 128,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q2001751",
+      "replaces": [
+        "way/278033606"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-new-york-stock-exchange",
+    "file": "./assets/city/landmarks/nyc-new-york-stock-exchange.glb",
+    "meta": {
+      "id": "nyc-new-york-stock-exchange",
+      "name": "New York Stock Exchange",
+      "model": "nyc-new-york-stock-exchange",
+      "lng": -74.0111761,
+      "lat": 40.7070653,
+      "bearing": 26,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q24084031",
+      "replaces": [
+        "way/278053530",
+        "way/378259074",
+        "way/378259075",
+        "way/378259076",
+        "way/378259077",
+        "way/378259078",
+        "way/378259079",
+        "way/378259080",
+        "way/378259081",
+        "way/378259082",
+        "way/378259083",
+        "way/378259084"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-trinity-church",
+    "file": "./assets/city/landmarks/nyc-trinity-church.glb",
+    "meta": {
+      "id": "nyc-trinity-church",
+      "name": "Trinity Church",
+      "model": "nyc-trinity-church",
+      "lng": -74.0122266,
+      "lat": 40.7080238,
+      "bearing": 121.1,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q866896",
+      "replaces": [
+        "way/278039453",
+        "way/276175138",
+        "way/276175139",
+        "way/276175140",
+        "way/276175141",
+        "way/276175142",
+        "way/276175143",
+        "way/276175145",
+        "way/276175146",
+        "way/276175147",
+        "way/276175148",
+        "way/276175149",
+        "way/276175150",
+        "way/276175151",
+        "way/276175152",
+        "way/276175153",
+        "way/276175154",
+        "way/276175155",
+        "way/276175156",
+        "way/276175157",
+        "way/276175158",
+        "way/276175159",
+        "way/276175160",
+        "way/276175161",
+        "way/276175162",
+        "way/276175163",
+        "way/276175164",
+        "way/276175166",
+        "way/276175167",
+        "way/276175168",
+        "way/276175169",
+        "way/276175170",
+        "way/276175171",
+        "way/276175172",
+        "way/276175173",
+        "way/276175174"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-madison-square-garden",
+    "file": "./assets/city/landmarks/nyc-madison-square-garden.glb",
+    "meta": {
+      "id": "nyc-madison-square-garden",
+      "name": "Madison Square Garden",
+      "model": "nyc-madison-square-garden",
+      "lng": -73.99349171,
+      "lat": 40.75052901,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 14,
+      "wikidata": "Q186125",
+      "replaces": [
+        "way/138141251",
+        "way/138141255",
+        "way/283108463",
+        "way/283108464",
+        "way/283108465",
+        "way/283108466",
+        "way/283108467",
+        "way/283108468",
+        "way/283108469",
+        "way/283108470",
+        "way/283108471",
+        "way/283108472",
+        "way/283108476"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-one-vanderbilt",
+    "file": "./assets/city/landmarks/nyc-one-vanderbilt.glb",
+    "meta": {
+      "id": "nyc-one-vanderbilt",
+      "name": "One Vanderbilt",
+      "model": "nyc-one-vanderbilt",
+      "lng": -73.9785415,
+      "lat": 40.7529739,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q18398409",
+      "replaces": [
+        "way/265875648",
+        "way/1470380430",
+        "way/1470380431",
+        "way/1470380432",
+        "way/1470380433",
+        "way/1470380434",
+        "way/1470380435",
+        "way/1470380436",
+        "way/1470380437",
+        "way/1470380438",
+        "way/1470380439",
+        "way/1470380440",
+        "way/1470380441",
+        "way/1470380442",
+        "way/1470380443",
+        "way/1470380444",
+        "way/1470380445",
+        "way/1470380446",
+        "way/1470380447",
+        "way/1470380448",
+        "way/1470380449",
+        "way/1470380450",
+        "way/1470380451",
+        "way/1470380452",
+        "way/1470380453"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-one57",
+    "file": "./assets/city/landmarks/nyc-one57.glb",
+    "meta": {
+      "id": "nyc-one57",
+      "name": "One57",
+      "model": "nyc-one57",
+      "lng": -73.9790093,
+      "lat": 40.7655013,
+      "bearing": 28.9,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q2023928",
+      "replaces": [
+        "way/260283692",
+        "way/292145960",
+        "way/292145961",
+        "way/292145962",
+        "way/292145963",
+        "way/292145964",
+        "way/292145965",
+        "way/292145966",
+        "way/292145967",
+        "way/292145968",
+        "way/292145969",
+        "way/292145970",
+        "way/292145971",
+        "way/292145972",
+        "way/292145973"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-steinway-tower",
+    "file": "./assets/city/landmarks/nyc-steinway-tower.glb",
+    "meta": {
+      "id": "nyc-steinway-tower",
+      "name": "Steinway Tower",
+      "model": "nyc-steinway-tower",
+      "lng": -73.9773054,
+      "lat": 40.7647294,
+      "bearing": 28.85,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q2631268",
+      "replaces": [
+        "way/261504064",
+        "way/1158813428",
+        "way/1158813429",
+        "way/1158813430",
+        "way/1158813431",
+        "way/1158813432",
+        "way/1158813433",
+        "way/1158813434",
+        "way/1158813435",
+        "way/1158813436",
+        "way/1158813437",
+        "way/1158813438",
+        "way/1158813439",
+        "way/1158813440",
+        "way/1158813441",
+        "way/265147970"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-metlife-building",
+    "file": "./assets/city/landmarks/nyc-metlife-building.glb",
+    "meta": {
+      "id": "nyc-metlife-building",
+      "name": "MetLife Building",
+      "model": "nyc-metlife-building",
+      "lng": -73.976653,
+      "lat": 40.7535134,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q464482",
+      "replaces": [
+        "way/137564642",
+        "way/137564641",
+        "way/137565295",
+        "way/1487962789",
+        "way/1487962790",
+        "way/1487962791",
+        "way/1487962792",
+        "way/1487962793"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-new-york-times-building",
+    "file": "./assets/city/landmarks/nyc-new-york-times-building.glb",
+    "meta": {
+      "id": "nyc-new-york-times-building",
+      "name": "The New York Times Building",
+      "model": "nyc-new-york-times-building",
+      "lng": -73.9897139,
+      "lat": 40.7559146,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q192680",
+      "replaces": [
+        "relation/1860567",
+        "way/138152327",
+        "way/260282082",
+        "way/260282083",
+        "way/260282084",
+        "way/260282085",
+        "way/260282086",
+        "way/260282087",
+        "way/260282088",
+        "way/260282089"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-nypl",
+    "file": "./assets/city/landmarks/nyc-nypl.glb",
+    "meta": {
+      "id": "nyc-nypl",
+      "name": "New York Public Library, Stephen A. Schwarzman Building",
+      "model": "nyc-nypl",
+      "lng": -73.9822362,
+      "lat": 40.753215,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q7013887",
+      "replaces": [
+        "way/265302076",
+        "way/292055454",
+        "way/292055455",
+        "way/292055456",
+        "way/292055457",
+        "way/292055458",
+        "way/292055802",
+        "way/292055803",
+        "way/292055804",
+        "way/292055805",
+        "way/292055806",
+        "way/292055807"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-plaza-hotel",
+    "file": "./assets/city/landmarks/nyc-plaza-hotel.glb",
+    "meta": {
+      "id": "nyc-plaza-hotel",
+      "name": "The Plaza",
+      "model": "nyc-plaza-hotel",
+      "lng": -73.9744567,
+      "lat": 40.7644557,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 14,
+      "wikidata": "Q1066676",
+      "replaces": [
+        "relation/9771573",
+        "way/703143170",
+        "way/703143171",
+        "way/703143175",
+        "way/703143176",
+        "way/703143177",
+        "way/703143178",
+        "way/703143179",
+        "way/703143180",
+        "way/703143181",
+        "way/703143182",
+        "way/703143183",
+        "way/703143184",
+        "way/703143185",
+        "way/703143186",
+        "way/703143187",
+        "way/703143188",
+        "way/703143189",
+        "way/703143190",
+        "way/703143191",
+        "way/703143192",
+        "way/703143193",
+        "way/703143194",
+        "way/703143198",
+        "way/703143199",
+        "way/703143200",
+        "way/703143201",
+        "way/703143202",
+        "way/703143203",
+        "way/703143204",
+        "way/703143205",
+        "way/703143206",
+        "way/703143207",
+        "way/703143208",
+        "way/703143209",
+        "way/703143210",
+        "way/703143211",
+        "way/703143212",
+        "way/703143213",
+        "way/703143214",
+        "way/703143215",
+        "way/703143216",
+        "way/703143217",
+        "way/703143218",
+        "way/703143219",
+        "way/703143220",
+        "way/703143221",
+        "way/703143222",
+        "way/703143223"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-met-museum",
+    "file": "./assets/city/landmarks/nyc-met-museum.glb",
+    "meta": {
+      "id": "nyc-met-museum",
+      "name": "The Metropolitan Museum of Art",
+      "model": "nyc-met-museum",
+      "lng": -73.9634337,
+      "lat": 40.7794361,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 14,
+      "wikidata": "Q160236",
+      "replaces": [
+        "relation/3698894"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-united-nations",
+    "file": "./assets/city/landmarks/nyc-united-nations.glb",
+    "meta": {
+      "id": "nyc-united-nations",
+      "name": "United Nations Headquarters",
+      "model": "nyc-united-nations",
+      "lng": -73.9680976,
+      "lat": 40.7489272,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 14,
+      "wikidata": "Q7888512",
+      "replaces": [
+        "way/137989966",
+        "way/261256937",
+        "way/261256939",
+        "way/261256941",
+        "way/261256936",
+        "way/261256938",
+        "way/261256940"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-little-island",
+    "file": "./assets/city/landmarks/nyc-little-island.glb",
+    "meta": {
+      "id": "nyc-little-island",
+      "name": "Little Island",
+      "model": "nyc-little-island",
+      "place": "new-york-area",
+      "lng": -74.0106105,
+      "lat": 40.7420041,
+      "bearing": 28.6,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q106910658",
+      "replaces": [
+        "way/833335529",
+        "way/1169234796",
+        "way/1169234797",
+        "way/1023764876",
+        "way/1234760719",
+        "way/1234760720",
+        "way/1234760721"
+      ]
+    }
+  },
+  {
+    "slug": "nyc-one-times-square",
+    "file": "./assets/city/landmarks/nyc-one-times-square.glb",
+    "meta": {
+      "id": "nyc-one-times-square",
+      "name": "One Times Square",
+      "model": "nyc-one-times-square",
+      "place": "times-square",
+      "lng": -73.9865372,
+      "lat": 40.7561966,
+      "bearing": 29.5,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q1139633",
+      "replaces": [
+        "way/266170825",
+        "way/109285744",
+        "way/109285746",
+        "way/266774911"
+      ]
+    }
+  },
+  {
+    "slug": "nyc-two-times-square-signs",
+    "file": "./assets/city/landmarks/nyc-two-times-square-signs.glb",
+    "meta": {
+      "id": "nyc-two-times-square-signs",
+      "name": "Two Times Square Signs (Coca-Cola Sign)",
+      "model": "nyc-two-times-square-signs",
+      "place": "times-square",
+      "lng": -73.9847453,
+      "lat": 40.7594686,
+      "bearing": 22,
+      "elevation": 0,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-tkts-red-steps",
+    "file": "./assets/city/landmarks/nyc-tkts-red-steps.glb",
+    "meta": {
+      "id": "nyc-tkts-red-steps",
+      "name": "TKTS Booth and Red Steps",
+      "model": "nyc-tkts-red-steps",
+      "place": "times-square",
+      "lng": -73.984936,
+      "lat": 40.7591526,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 16,
+      "replaces": [
+        "way/258619240"
+      ]
+    }
+  },
+  {
+    "slug": "nyc-tsx-broadway-screen",
+    "file": "./assets/city/landmarks/nyc-tsx-broadway-screen.glb",
+    "meta": {
+      "id": "nyc-tsx-broadway-screen",
+      "name": "TSX Broadway Screen",
+      "model": "nyc-tsx-broadway-screen",
+      "place": "times-square",
+      "lng": -73.984604,
+      "lat": 40.758994,
+      "bearing": 29,
+      "elevation": 7.8,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-marriott-marquis-screen",
+    "file": "./assets/city/landmarks/nyc-marriott-marquis-screen.glb",
+    "meta": {
+      "id": "nyc-marriott-marquis-screen",
+      "name": "Marriott Marquis Screen",
+      "model": "nyc-marriott-marquis-screen",
+      "place": "times-square",
+      "lng": -73.9856282,
+      "lat": 40.7584116,
+      "bearing": 0,
+      "elevation": 9.3,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-nasdaq-marketsite",
+    "file": "./assets/city/landmarks/nyc-nasdaq-marketsite.glb",
+    "meta": {
+      "id": "nyc-nasdaq-marketsite",
+      "name": "Nasdaq MarketSite",
+      "model": "nyc-nasdaq-marketsite",
+      "place": "times-square",
+      "lng": -73.9859953,
+      "lat": 40.7563467,
+      "bearing": 0,
+      "elevation": 0,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-1500-broadway-signs",
+    "file": "./assets/city/landmarks/nyc-1500-broadway-signs.glb",
+    "meta": {
+      "id": "nyc-1500-broadway-signs",
+      "name": "1500 Broadway Signs (Times Square Studios)",
+      "model": "nyc-1500-broadway-signs",
+      "place": "times-square",
+      "lng": -73.9858711,
+      "lat": 40.7568613,
+      "bearing": 16.51,
+      "elevation": 0,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-1515-broadway-signs",
+    "file": "./assets/city/landmarks/nyc-1515-broadway-signs.glb",
+    "meta": {
+      "id": "nyc-1515-broadway-signs",
+      "name": "One Astor Plaza Signs",
+      "model": "nyc-1515-broadway-signs",
+      "place": "times-square",
+      "lng": -73.9859516,
+      "lat": 40.7576964,
+      "bearing": 0,
+      "elevation": 4.5,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-1540-broadway-signs",
+    "file": "./assets/city/landmarks/nyc-1540-broadway-signs.glb",
+    "meta": {
+      "id": "nyc-1540-broadway-signs",
+      "name": "1540 Broadway Signs",
+      "model": "nyc-1540-broadway-signs",
+      "place": "times-square",
+      "lng": -73.9851818,
+      "lat": 40.7581793,
+      "bearing": 28.36,
+      "elevation": 0,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-1600-broadway-signs",
+    "file": "./assets/city/landmarks/nyc-1600-broadway-signs.glb",
+    "meta": {
+      "id": "nyc-1600-broadway-signs",
+      "name": "1600 Broadway Signs (M&M's World)",
+      "model": "nyc-1600-broadway-signs",
+      "place": "times-square",
+      "lng": -73.984274,
+      "lat": 40.759992,
+      "bearing": 28.9,
+      "elevation": 0,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-paramount-building",
+    "file": "./assets/city/landmarks/nyc-paramount-building.glb",
+    "meta": {
+      "id": "nyc-paramount-building",
+      "name": "Paramount Building",
+      "model": "nyc-paramount-building",
+      "place": "times-square",
+      "lng": -73.9867022,
+      "lat": 40.7572223,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q3363532",
+      "replaces": [
+        "way/266149373",
+        "way/288298857",
+        "way/288298858",
+        "way/288298860",
+        "way/288298861",
+        "way/288298862",
+        "way/288298863",
+        "way/288298864",
+        "way/288298865",
+        "way/288298866",
+        "way/288298867",
+        "way/288298868",
+        "way/288298869",
+        "way/288298870",
+        "way/311451315"
+      ]
+    }
+  },
+  {
+    "slug": "nyc-municipal-building",
+    "file": "./assets/city/landmarks/nyc-municipal-building.glb",
+    "meta": {
+      "id": "nyc-municipal-building",
+      "name": "David N. Dinkins Municipal Building",
+      "model": "nyc-municipal-building",
+      "lng": -74.0036752,
+      "lat": 40.7129838,
+      "bearing": 36,
+      "elevation": 0,
+      "minzoom": 14,
+      "wikidata": "Q1156778",
+      "replaces": [
+        "relation/13625437",
+        "way/214744070",
+        "way/214744071",
+        "way/214744072",
+        "way/214744073",
+        "way/214744074",
+        "way/214744075",
+        "way/214744077",
+        "way/214744080",
+        "way/214744081",
+        "way/214744082",
+        "way/214744084",
+        "way/214744085",
+        "way/214744086",
+        "way/214744087",
+        "way/214744089",
+        "way/214744090",
+        "way/1016693500",
+        "way/1016693502"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-morgan-stanley-tickers",
+    "file": "./assets/city/landmarks/nyc-morgan-stanley-tickers.glb",
+    "meta": {
+      "id": "nyc-morgan-stanley-tickers",
+      "name": "Morgan Stanley Tickers",
+      "model": "nyc-morgan-stanley-tickers",
+      "place": "times-square",
+      "lng": -73.985076,
+      "lat": 40.759835,
+      "bearing": 286.7,
+      "elevation": 0,
+      "minzoom": 16,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-lyric-theatre-marquee",
+    "file": "./assets/city/landmarks/nyc-lyric-theatre-marquee.glb",
+    "meta": {
+      "id": "nyc-lyric-theatre-marquee",
+      "name": "Lyric Theatre Marquee",
+      "model": "nyc-lyric-theatre-marquee",
+      "place": "times-square",
+      "lng": -73.9876825,
+      "lat": 40.7564999,
+      "bearing": 28.55,
+      "elevation": 0,
+      "minzoom": 17,
+      "replaces": []
+    }
+  },
+  {
+    "slug": "nyc-new-amsterdam-theatre-sign",
+    "file": "./assets/city/landmarks/nyc-new-amsterdam-theatre-sign.glb",
+    "meta": {
+      "id": "nyc-new-amsterdam-theatre-sign",
+      "name": "New Amsterdam Theatre Sign",
+      "model": "nyc-new-amsterdam-theatre-sign",
+      "place": "times-square",
+      "lng": -73.9877076,
+      "lat": 40.7562137,
+      "bearing": 208.55,
+      "elevation": 0,
+      "minzoom": 17,
+      "replaces": [
+        "way/591988931"
+      ]
+    }
+  },
+  {
+    "slug": "nyc-the-shed",
+    "file": "./assets/city/landmarks/nyc-the-shed.glb",
+    "meta": {
+      "id": "nyc-the-shed",
+      "name": "The Shed",
+      "model": "nyc-the-shed",
+      "lng": -74.0027245,
+      "lat": 40.7532544,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 15,
+      "wikidata": "Q15961661",
+      "replaces": [
+        "way/681503639",
+        "way/1220655932",
+        "way/1220614724"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "flatiron-building",
+    "file": "./assets/city/landmarks/flatiron-building.glb",
+    "meta": {
+      "id": "flatiron-building",
+      "name": "Flatiron Building",
+      "model": "flatiron-building",
+      "lng": -73.9896529,
+      "lat": 40.7410024,
+      "bearing": 18,
+      "elevation": 0,
+      "minzoom": 14,
+      "wikidata": "Q220728",
+      "replaces": [
+        "way/264768896",
+        "way/764237515"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "grand-central-terminal",
+    "file": "./assets/city/landmarks/grand-central-terminal.glb",
+    "meta": {
+      "id": "grand-central-terminal",
+      "name": "Grand Central Terminal",
+      "model": "grand-central-terminal",
+      "lng": -73.9772833,
+      "lat": 40.7526545,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 14,
+      "wikidata": "Q11290",
+      "replaces": [
+        "way/265947358"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "hearst-tower",
+    "file": "./assets/city/landmarks/hearst-tower.glb",
+    "meta": {
+      "id": "hearst-tower",
+      "name": "Hearst Tower",
+      "model": "hearst-tower",
+      "lng": -73.9836231,
+      "lat": 40.7665639,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q859452",
+      "replaces": [
+        "way/265151748",
+        "way/147448071"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-30-hudson-yards",
+    "file": "./assets/city/landmarks/nyc-30-hudson-yards.glb",
+    "meta": {
+      "id": "nyc-30-hudson-yards",
+      "name": "30 Hudson Yards",
+      "model": "nyc-30-hudson-yards",
+      "lng": -74.00059,
+      "lat": 40.7539463,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q15264266",
+      "replaces": [
+        "way/264656626",
+        "way/1485516277",
+        "way/1485516278",
+        "way/1485516279",
+        "way/1485516280",
+        "way/1485516281",
+        "way/1485516282",
+        "way/1485516283",
+        "way/1485516284",
+        "way/1485848980",
+        "way/1485848981",
+        "way/1485848982"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "nyc-35-hudson-yards",
+    "file": "./assets/city/landmarks/nyc-35-hudson-yards.glb",
+    "meta": {
+      "id": "nyc-35-hudson-yards",
+      "name": "35 Hudson Yards",
+      "model": "nyc-35-hudson-yards",
+      "lng": -74.0022556,
+      "lat": 40.7546479,
+      "bearing": 29,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q15264622",
+      "replaces": [
+        "way/468721008",
+        "way/1089415971",
+        "way/1089415972",
+        "way/1089415973",
+        "way/1089415974",
+        "way/1089415975",
+        "way/1089415976",
+        "way/1089415977",
+        "way/1089415978",
+        "way/1089415979",
+        "way/1089415980",
+        "way/1089415981"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "one-world-trade-center",
+    "file": "./assets/city/landmarks/one-world-trade-center.glb",
+    "meta": {
+      "id": "one-world-trade-center",
+      "name": "One World Trade Center",
+      "model": "one-world-trade-center",
+      "lng": -74.0131893,
+      "lat": 40.713,
+      "bearing": 27.4,
+      "elevation": 0,
+      "minzoom": 13,
+      "wikidata": "Q11245",
+      "replaces": [
+        "way/713565776",
+        "way/241029253",
+        "way/783285127",
+        "way/783285128",
+        "way/783285129",
+        "way/783285130",
+        "way/241029248",
+        "way/241029247"
+      ],
+      "place": "new-york-area"
+    }
+  },
+  {
+    "slug": "vessel",
+    "file": "./assets/city/landmarks/vessel.glb",
+    "meta": {
+      "id": "vessel",
+      "model": "vessel",
+      "name": "Vessel",
+      "lng": -74.0021788,
+      "lat": 40.7538029,
+      "bearing": 0,
+      "minzoom": 15,
+      "wikidata": "Q27988215",
+      "replaces": [
+        "relation/16231018"
+      ],
+      "place": "new-york-area"
+    }
+  }
+]

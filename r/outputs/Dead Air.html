@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Dead Air</title>
+<style>
+:root{color-scheme:dark;--ink:#f0ebdc;--muted:#a799a5;--accent:#f4ad75;--cyan:#8de5d2;--line:#423741;--panel:#1b1720}*{box-sizing:border-box}body{margin:0;background:#141118;color:var(--ink);font:15px system-ui,sans-serif}main{max-width:1450px;margin:auto;padding:28px}header{display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--line);padding:0 0 17px;gap:20px}h1{font:900 clamp(44px,7vw,89px)/.9 Georgia,serif;margin:0;letter-spacing:-.07em;text-transform:uppercase}h1 span{color:var(--accent)}h2{font:700 25px Georgia;margin:6px 0 9px}h3{margin:0 0 7px;font-size:15px}.eyebrow,.tag{font:700 11px system-ui;letter-spacing:.15em;text-transform:uppercase;color:var(--cyan)}.tag{color:var(--accent)}.layout{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;margin-top:16px}.stage{position:relative;min-width:0;border:1px solid var(--line);background:#211a29}canvas{display:block;width:100%;aspect-ratio: 1.55;min-height:370px;touch-action:manipulation}aside{display:flex;flex-direction:column;gap:10px}.card{background:var(--panel);border:1px solid var(--line);padding:14px}.card p{margin:7px 0;color:#d9cfd8;line-height:1.45}.hud{padding:10px 14px;border-top:1px solid var(--line);display:flex;gap:12px;justify-content:space-between;align-items:center;min-height:58px}.hint,small{font-size:12px;color:var(--muted)}button{font:600 13px system-ui;color:var(--ink);background:#2d2532;border:1px solid #5b4959;border-radius:4px;padding:8px 11px;cursor:pointer}button:hover,button:focus-visible{background:#493344;border-color:var(--accent)}button.primary{background:var(--accent);color:#22171d;border-color:var(--accent)}button:disabled{opacity:.6;cursor:default}#choices{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}#log{margin:0;padding-left:18px;font-size:13px;color:#d0bdc9;line-height:1.4}#log li+li{margin-top:5px}footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}footer small{margin-right:auto}.key{color:#eee1ed}#clock{text-align:right;white-space:nowrap}.near{color:var(--cyan);font-weight:700}.map-label{position:absolute;left:12px;top:12px;pointer-events:none;background:#191422d9;padding:8px}.memory{border-left:2px solid var(--cyan);padding-left:9px}summary{cursor:pointer}.screenreader{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}@media(max-width:900px){main{padding:14px}.layout{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr}aside .card:last-child{grid-column:1/-1}canvas{min-height:270px}}@media(max-width:520px){aside{display:flex}.hud{flex-wrap:wrap}}
+@media(min-width:901px){canvas{max-height:calc(100vh - 242px)}}
+</style></head>
+<body><main>
+<header><div><div class="eyebrow">Morrow District / After Hours</div><h1>Dead <span>Air</span></h1></div><div id="clock" class="tag"></div></header>
+<div class="layout"><section class="stage" aria-label="City block">
+<div class="map-label eyebrow">Lantern Row</div>
+<canvas id="city" width="960" height="620" aria-label="Isometric city. Use arrow keys or WASD to move, and E to interact."></canvas>
+<div class="hud"><span id="near" class="hint"></span><button id="interact" class="primary">Interact [E]</button></div>
+</section><aside>
+<div class="card"><div class="tag">Current objective</div><h2 id="objective"></h2><p id="detail"></p></div>
+<section class="card" aria-live="polite"><div class="eyebrow" id="speaker">Lantern Row</div><p id="dialogue"></p><p class="memory" id="memory" hidden></p><div id="choices"></div></section>
+<section class="card"><h3>What changed</h3><ul id="log"></ul></section>
+</aside></div>
+<footer><small><span class="key">WASD / arrows</span> move · <span class="key">E</span> interact · Click a marker to walk there · Progress saves on this browser</small><button id="interfere" hidden>Test interference</button><button id="new">New run</button><small id="runtime"></small></footer>
+</main>
+<script>
+'use strict';
+const SAVE = 'dead-air-world-v1';
+const PLACES = {
+  radio:{x:-2.5,y:1.3,name:'Radio booth',color:'#f4ad75'},
+  archive:{x:2.7,y:-2.5,name:'Archive hatch',color:'#8de5d2'},
+  arcade:{x:3.1,y:1.8,name:'Arcade roof access',color:'#e78dba'},
+  tea:{x:-2.5,y:-2.1,name:'Tea kiosk',color:'#e8bd7e'},
+  antenna:{x:0.4,y:3.9,name:'Relay mast',color:'#a8a7fa'}
+};
+function fresh(){
+  return {version:1,night:1,revision:0,choice:null,owner:'archive',quest:null,events:[]};
+}
+function note(s,text){
+  s.revision++;
+  s.events.push(text);
+}
+function chooseNightOne(s,choice){
+  if(s.night!==1 || s.choice!==null || !['copy','protect'].includes(choice)) return false;
+  s.choice=choice;
+  note(s,choice==='copy'?'You helped Mira make a backup of the missing broadcast.':'You kept the caller’s name out of Mira’s archive.');
+  return true;
+}
+function advance(s){
+  if(s.night!==1 || !s.choice) return false;
+  s.night=2;
+  note(s,'Overnight, Mira matched the caller’s last transmission to a recorder at the archive.');
+  return true;
+}
+const ROUTES = {
+  'archive':{title:'Recover the missing broadcast',detail:'Meet the archivist at the lit hatch. Ask for the original recorder.',place:'archive',kind:'original'},
+  'roof':{title:'Catch the echo',detail:'Head to the arcade roof access. Record the transmission before the relay drops.',place:'arcade',kind:'echo'},
+  'kiosk':{title:'Find the night courier',detail:'Meet Vale at the tea kiosk and negotiate a trade for the recorder.',place:'tea',kind:'trade'}
+};
+function options(s){
+  if(s.owner==='archive') return ['archive'];
+  if(s.owner==='vale') return ['roof','kiosk'];
+  return [];
+}
+function applyRoute(s,id,source){
+  if(!options(s).includes(id) || s.quest?.step==='return' || s.quest?.step==='done') return false;
+  s.quest={id,step:'collect',source,changed:s.owner==='vale'};
+  note(s,s.quest.changed?'Mira revised the mission: '+ROUTES[id].title+'.':'Mira offered a mission: '+ROUTES[id].title+'.');
+  return true;
+}
+function interfere(s){
+  if(s.night!==2 || s.owner!=='archive' || s.quest?.step!=='collect') return false;
+  s.owner='vale';
+  s.quest=null;
+  note(s,'Vale collected the original recorder first. The archivist can no longer hand it over.');
+  return true;
+}
+function collect(s,place,action){
+  const q=s.quest;
+  if(!q || q.step!=='collect' || ROUTES[q.id].place!==place || !options(s).includes(q.id)) return false;
+  if(q.id==='kiosk' && !['trade','promise'].includes(action)) return false;
+  if(q.id!=='roof') s.owner='player';
+  q.step='return';
+  if(q.id==='kiosk') q.agreement=action;
+  note(s,q.id==='roof'?'You caught the relay echo. Vale still has the original.':q.id==='kiosk'?(action==='trade'?'Vale traded the original for a broadcast copy.':'Vale traded the original after you promised anonymity.'):'The archivist handed you the original.');
+  return true;
+}
+function finish(s){
+  if(s.quest?.step!=='return') return false;
+  s.quest.step='done';
+  if(s.owner==='player') s.owner='mira';
+  note(s,s.choice==='protect'?'Mira aired the recovered signal with the caller’s name redacted.':'Mira aired the recovered signal and preserved the backup.');
+  if(s.quest.agreement==='trade') note(s,'Mira set aside the promised copy for Vale.');
+  if(s.quest.agreement==='promise') note(s,'Vale’s involvement stayed out of the broadcast.');
+  return true;
+}
+const facts=s=>s.choice==='copy'?'The player previously helped Mira make a backup.':'The player previously protected the caller’s identity.';
+const baseline=s=>s.owner==='archive'?'archive':s.choice==='copy'?'roof':'kiosk';
+function decision(s){
+  return {allowed:options(s),memory:facts(s),world:s.owner==='archive'?'Original recorder is at the archive.':'Vale owns the original. A signal echo can be captured at the arcade roof. Vale can also trade the original at the kiosk.',recommendation:baseline(s)};
+}
+function parseDecision(raw,allowed){
+  if(typeof raw!=='string') return null;
+  const value=raw.trim();
+  return allowed.includes(value)?value:null;
+}
+const core={fresh,chooseNightOne,advance,options,applyRoute,interfere,collect,finish,decision,parseDecision};
+if(typeof module!=='undefined') module.exports=core;
+if(typeof document!=='undefined') run();
+
+function run(){
+  const by=id=>document.getElementById(id);
+  let state=fresh(), saveOk=true;
+  try{
+    const saved=JSON.parse(localStorage.getItem(SAVE));
+    if(saved?.version===1 && Array.isArray(saved.events)) state=saved;
+  }catch{saveOk=false;}
+  let player={x:0,y:2.6}, target=null, panel=null, lock=false, previous=0;
+  let status=state.quest?.source==='Qwen'?'Saved route · local Qwen':location.protocol==='file:'?'Simulation · offline':'Simulation · local Qwen optional';
+  const keys=new Set();
+  const canvas=by('city'), ctx=canvas.getContext('2d',{alpha:false});
+  let scale=1, marks=[], bounds={w:960,h:620}, nextVale=0;
+  const courierDuration=22000;
+  const buildings=[
+    [-4,-3.4,1.5,2.4,83,'#6d4359','TEA'],[-3.9,.1,1.4,2.5,120,'#8d514e','MORROW FM'],
+    [2.6,-4,1.7,1.5,94,'#495e69','ARCHIVE'],[3.4,0,1.1,2.6,135,'#6d496f','ARCADE'],
+    [-1.6,-4.5,2.3,1.1,105,'#52445f','HOTEL'],[-4.7,3.2,1.3,1.9,70,'#503449',''],
+    [2.7,3.2,1.4,1.5,66,'#544462',''],[.65,-4.3,1.6,1.3,64,'#564052','']
+  ];
+  function save(){
+    try{localStorage.setItem(SAVE,JSON.stringify(state));}
+    catch{saveOk=false;}
+  }
+  function show(who,line,actions=[],memory=''){
+    panel={who,line,actions,memory};
+    update();
+  }
+  function update(){
+    by('clock').textContent=state.night===1?'Night 01 / 23:49':'Night 02 / 00:12';
+    const q=state.quest;
+    let title='Find Mira', detail='Go to Morrow FM. A caller vanished mid-sentence last night.';
+    if(state.night===1 && state.choice){
+      title='Close the booth'; detail='Return to Mira to end Night 01. Your decision is saved.';
+    } else if(state.night===2){
+      title='Check in with Mira'; detail='The district moved on without you. Ask Mira what turned up.';
+      if(q?.step==='collect'){
+        title=ROUTES[q.id].title; detail=ROUTES[q.id].detail;
+        if(q.id==='archive') detail+=' Vale will try to reach the hatch first.';
+      } else if(q?.step==='return'){
+        title='Bring the signal back'; detail='Return to Morrow FM with what you recovered.';
+      } else if(q?.step==='done'){
+        title='Back on air'; detail='The mission is complete. The block remembers how you handled it.';
+      } else if(state.owner==='vale'){
+        title='Recorder intercepted'; detail='Vale has the recorder. Mira can offer a new way to recover the broadcast.';
+      }
+    }
+    const current=panel||{who:'Lantern Row',line:'Walk up to the orange Morrow FM marker to meet Mira.',actions:[],memory:''};
+    by('objective').textContent=title;
+    by('detail').textContent=detail;
+    by('speaker').textContent=current.who;
+    by('dialogue').textContent=current.line;
+    by('memory').hidden=!current.memory;
+    by('memory').textContent=current.memory;
+    by('choices').replaceChildren(...current.actions.map(([label,callback])=>{
+      const button=document.createElement('button');
+      button.textContent=label;
+      button.onclick=callback;
+      return button;
+    }));
+    by('log').replaceChildren(...state.events.slice(-4).reverse().map(line=>{
+      const item=document.createElement('li');
+      item.textContent=line;return item;
+    }));
+    by('interfere').hidden=!(state.owner==='archive' && q?.step==='collect');
+    by('runtime').textContent=status+(saveOk?'':' · Save unavailable');
+  }
+  async function generate(){
+    if(lock || !options(state).length) return;
+    lock=true;
+    const revision=state.revision, input=decision(state);
+    let selected=input.recommendation, source='simulation';
+    show('Mira · Morrow FM','Give me a second. I’m checking who still has the recorder.',[],input.memory);
+    if(location.protocol!=='file:'){
+      try{
+        const response=await fetch('/decision',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(2900)});
+        if(response.ok){
+          const result=await response.json();
+          const answer=parseDecision(result.option,input.allowed);
+          if(answer){selected=answer;source='Qwen';}
+        }
+      }catch{ /* The simulation remains available. */ }
+    }
+    lock=false;
+    if(revision!==state.revision){
+      if(state.night===2 && !state.quest && options(state).length) void generate();
+      return;
+    }
+    if(!applyRoute(state,selected,source)) return;
+    status=source==='Qwen'?'Local Qwen · route selected':'Simulation · route selected';
+    if(selected==='archive'){
+      state.quest.interferesAt=Date.now()+courierDuration;
+      nextVale=state.quest.interferesAt;
+    }
+    save();
+    const line=selected==='archive'?'The archivist has the original. Get there before Vale does.':
+      selected==='roof'?'Vale has the recorder. The relay keeps an echo. Take the roof stairs and capture it.':
+      'Vale has the recorder. Find them at the tea kiosk and make a deal.';
+    show('Mira · Morrow FM',line,[],input.memory);
+  }
+  function changeQuest(){
+    if(!interfere(state)) return;
+    nextVale=0;
+    save();
+    show('Vale · Shipment intercepted','I signed it out first. You’ll have to find a different lead.');
+    void generate();
+  }
+  function usePlace(id){
+    const q=state.quest;
+    if(id==='radio'){
+      if(state.night===1 && !state.choice){
+        show('Mira · Morrow FM','A caller vanished during the broadcast. We can copy the tape or protect the caller’s name. What do you want me to remember?',[
+          ['Make a backup',()=>record('copy')],['Protect the caller',()=>record('protect')]
+        ]);
+      }else if(state.night===1){
+        show('Mira · Morrow FM','I’ll see what I can find out by tomorrow night.',[['End Night 01',()=>{
+          if(advance(state)){save(); player={x:0,y:2.6}; target=null; show('Night 02','Mira has a new lead. Walk back to the radio booth.');}
+        }]],facts(state));
+      }else if(q?.step==='return'){
+        finish(state);save();show('Mira · Back on air',state.events.at(-1),[],facts(state));
+      }else if(q?.step==='done'){
+        show('Mira · Morrow FM','The recovered broadcast is back in the archive. Thanks for seeing it through.',[],facts(state));
+      }else if(q){
+        show('Mira · Morrow FM',ROUTES[q.id].detail,[],facts(state));
+      }else void generate();
+      return;
+    }
+    if(q?.step==='collect' && ROUTES[q.id].place===id){
+      const attempt=action=>{
+        if(collect(state,id,action)){
+          nextVale=0;save();show(PLACES[id].name,state.events.at(-1));
+        }else show(PLACES[id].name,'That offer expired. Check the current objective.');
+      };
+      if(id==='tea'){
+        show('Vale · Tea kiosk','I’ll trade the original for a copy when it airs, or for a promise that my name stays out of it.',[
+          ['Offer a copy',()=>attempt('trade')],['Promise anonymity',()=>attempt('promise')]
+        ]);
+      }else attempt(null);
+      return;
+    }
+    const ambient={archive:state.owner==='vale'?'Vale already signed out the recorder.':'The archivist is sorting midnight deliveries.',arcade:'Old program audio bleeds through the relay on the roof.',tea:'Warm light through a steamed-up window. Vale’s usual stop.',antenna:'The relay repeats part of every transmission before it fades.'};
+    show(PLACES[id].name,ambient[id]);
+  }
+  function record(choice){
+    if(chooseNightOne(state,choice)){
+      save();usePlace('radio');
+    }
+  }
+  function project(x,y,z=0){
+    return [bounds.w*.5+(x-y)*43*scale,bounds.h*.50+(x+y)*24*scale-z*scale];
+  }
+  function poly(points,color){
+    ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));
+    ctx.closePath();ctx.fillStyle=color;ctx.fill();
+  }
+  function quad(x,y,w,d,z,color){
+    poly([project(x,y,z),project(x+w,y,z),project(x+w,y+d,z),project(x,y+d,z)],color);
+  }
+  function tower(x,y,w,d,h,color,label){
+    poly([project(x,y+d),project(x+w,y+d),project(x+w,y+d,h),project(x,y+d,h)],color);
+    poly([project(x+w,y),project(x+w,y+d),project(x+w,y+d,h),project(x+w,y,h)],'#332a42');
+    quad(x,y,w,d,h,'#514358');
+    for(let z=22;z<h-10;z+=24){
+      for(let u=.2;u<w-.13;u+=.37){
+        poly([project(x+u,y+d,z),project(x+u+.17,y+d,z),project(x+u+.17,y+d,z+9),project(x+u,y+d,z+9)],(Math.floor(z/24)+Math.floor(u/.37))%3?'#c38483':'#edb17f');
+      }
+    }
+    if(label){
+      const [sx,sy]=project(x+w/2,y+d,h-13);
+      ctx.textAlign='center';ctx.font='bold '+Math.max(8,11*scale)+'px system-ui';ctx.fillStyle='#fff0d3';ctx.fillText(label,sx,sy);
+    }
+  }
+  function dot(x,y,color,r){
+    ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
+  }
+  function draw(time){
+    ctx.fillStyle='#20192a';ctx.fillRect(0,0,bounds.w,bounds.h);
+    for(let x=-6;x<6;x++)for(let y=-6;y<6;y++){
+      const road=(x>=-1 && x<=1)||(y>=-1 && y<=0);
+      quad(x,y,.99,.99,0,road?((x+y)%2?'#332b3a':'#362e3d'):((x+y)%2?'#403447':'#423548'));
+    }
+    for(let i=-5;i<5;i++)quad(i+.18,-.1,.40,.04,1,'#8a6965');
+    const q=state.quest;
+    const active=q?.step==='collect'?ROUTES[q.id].place:'radio';
+    marks=[];
+    const sprites=buildings.map(b=>({z:b[0]+b[1]+b[2]+b[3],paint:()=>tower(...b)}));
+    for(const [id,p] of Object.entries(PLACES)){
+      sprites.push({z:p.x+p.y,paint:()=>{
+        const [x,y]=project(p.x,p.y);
+        dot(x,y,p.color+'37',16*scale);dot(x,y,p.color,(id===active?5.2:3.6)*scale);
+        marks.push({id,x,y});
+      }});
+    }
+    const valeMoving=state.owner==='archive' && nextVale>0 && state.quest?.step==='collect';
+    const walk=valeMoving?Math.max(0,Math.min(1,1-(nextVale-Date.now())/courierDuration)):0;
+    const vale=state.owner==='vale'?{x:-2.3,y:-1.95}:{x:-2.45+walk*5.1,y:-1.8-walk*.65};
+    function figure(p,color){
+      const [x,y]=project(p.x,p.y);
+      dot(x,y,'#181523',8*scale);
+      ctx.fillStyle=color;ctx.fillRect(x-4*scale,y-20*scale,8*scale,17*scale);
+      dot(x,y-24*scale,'#f8d2a7',4.3*scale);
+    }
+    sprites.push({z:vale.x+vale.y,paint:()=>figure(vale,'#e78dba')});
+    sprites.push({z:player.x+player.y,paint:()=>figure(player,'#8de5d2')});
+    sprites.sort((a,b)=>a.z-b.z).forEach(s=>s.paint());
+    const [px,py]=project(player.x,player.y,34);
+    poly([[px,py],[px+5*scale,py-7*scale],[px-5*scale,py-7*scale]],'#8de5d2');
+    for(const mark of marks){
+      const p=PLACES[mark.id];
+      ctx.font='600 '+Math.max(9,12*scale)+'px system-ui';ctx.textAlign='center';
+      const width=ctx.measureText(p.name).width;
+      const ly=mark.y+17*scale;
+      ctx.fillStyle='#1a1524ee';ctx.fillRect(mark.x-width/2-5,ly-11*scale,width+10,15*scale);
+      ctx.fillStyle=mark.id===active?'#ffdbad':'#ddd0dc';ctx.fillText(p.name,mark.x,ly);
+    }
+  }
+  const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  function nearest(){
+    return Object.entries(PLACES).find(([,p])=>distance(p,player)<.72);
+  }
+  function interact(){
+    const near=nearest();
+    if(near) usePlace(near[0]);
+    else show('Lantern Row','Walk closer to one of the marked locations. You can click its marker to go there.');
+  }
+  function tick(time){
+    const dt=Math.min(.033,(time-(previous||time))/1000);
+    previous=time;
+    let dx=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
+    let dy=Number(keys.has('s')||keys.has('arrowdown'))-Number(keys.has('w')||keys.has('arrowup'));
+    if(dx||dy){target=null;[dx,dy]=[(dx+dy)*.707,(dy-dx)*.707];}
+    else if(target){
+      const p=PLACES[target];
+      const length=distance(player,p);
+      if(length<.23){const arrived=target;target=null;usePlace(arrived);}
+      else {dx=(p.x-player.x)/length;dy=(p.y-player.y)/length;}
+    }
+    player.x=Math.max(-4.8,Math.min(4.8,player.x+dx*3.5*dt));
+    player.y=Math.max(-4.8,Math.min(4.8,player.y+dy*3.5*dt));
+    if(nextVale && Date.now()>nextVale && !lock) changeQuest();
+    const near=nearest();
+    const movement=near?'Nearby · '+near[1].name:target?'Walking to '+PLACES[target].name:'Follow a street marker';
+    const hint=nextVale?movement+' · Vale reaches the archive in '+Math.max(0,Math.ceil((nextVale-Date.now())/1000))+'s':movement;
+    if(by('near').textContent!==hint) by('near').textContent=hint;
+    draw(time);
+    requestAnimationFrame(tick);
+  }
+  function resize(){
+    const rect=canvas.getBoundingClientRect();
+    bounds={w:Math.round(rect.width),h:Math.round(rect.height)};
+    scale=Math.min(bounds.w/850,bounds.h/540);
+    canvas.width=bounds.w;canvas.height=bounds.h;
+  }
+  new ResizeObserver(resize).observe(canvas);
+  canvas.addEventListener('click',event=>{
+    const rect=canvas.getBoundingClientRect();
+    let hit=null,best=38;
+    for(const mark of marks){
+      const dist=Math.hypot(mark.x-(event.clientX-rect.left),mark.y+5-(event.clientY-rect.top));
+      if(dist<best){best=dist;hit=mark.id;}
+    }
+    if(hit) target=hit;
+  });
+  addEventListener('keydown',event=>{
+    const key=event.key.toLowerCase();
+    if(!['w','a','s','d','arrowleft','arrowright','arrowup','arrowdown','e'].includes(key)) return;
+    event.preventDefault();keys.add(key);
+    if(key==='e'&&!event.repeat) interact();
+  });
+  addEventListener('keyup',event=>keys.delete(event.key.toLowerCase()));
+  addEventListener('blur',()=>keys.clear());
+  by('interact').onclick=interact;
+  by('interfere').onclick=changeQuest;
+  by('new').onclick=()=>{
+    if(confirm('Start a new run and clear the current save?')){
+      const next=fresh();
+      next.revision=state.revision+1;
+      state=next;player={x:0,y:2.6};target=null;nextVale=0;panel=null;save();update();
+    }
+  };
+  if(state.quest?.id==='archive' && state.quest.step==='collect') nextVale=state.quest.interferesAt||Date.now()+courierDuration;
+  if(state.night===2 && !state.quest && state.owner==='vale') void generate();
+  update();
+  requestAnimationFrame(tick);
+}
+</script></body></html>
