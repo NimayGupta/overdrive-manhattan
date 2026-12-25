@@ -80,13 +80,16 @@ let mode = 'loading'; // 'loading' | 'title' | 'play' | 'chat'
 let inCar = true;
 let camMode = 0; // 0: chase, 1: wide chase, 2: helicopter skyline
 let camYawOffset = 0;
-let camPitch = 0.24;
+let camPitch = 0.05;
 let camZoom = 1.0;
 let dragging = false;
 let lastMouseX = 0;
 let lastMouseY = 0;
 let timeIdx = 0;
-const TIME_MODES = ['dusk', 'night', 'day'];
+const TIME_MODES = ['day', 'dusk', 'night'];
+let showVenueLabels = true;
+let inspectedCitizenId = null;
+let playerCash = 1250;
 const keys = new Set();
 let activeChatNpc = null;
 let chatterItems = [];
@@ -273,6 +276,53 @@ function updateHUD(dt, carState, pState) {
   $('bar-nitro').style.width = `${Math.round(carState.nitro ?? 100)}%`;
   $('hud-fps').textContent = currentFps ? `${currentFps}` : '—';
   $('hud-ai').textContent = qwen.model;
+  if ($('hud-cash')) $('hud-cash').textContent = `$${playerCash.toLocaleString()}`;
+
+  // Update Free-Guy Citizen Inspector (Live DQN)
+  if (characters) {
+    const sum = characters.getDqnSummary();
+    if ($('dqn-eco')) {
+      $('dqn-eco').textContent = sum
+        ? `DQN · ${sum.alive}/${sum.totalAgents} · T:${sum.totalTrades} · A:${sum.totalAllies}`
+        : 'DQN Offline (run .cmd)';
+    }
+    if ($('dqn-day')) {
+      $('dqn-day').textContent = sum ? `DAY ${sum.day} · STK ${sum.foodStock}` : 'SIM';
+    }
+    const nearCit = characters.getNearestCitizen(fx, fz, 55) || characters.getNPCs()[0];
+    if (nearCit) {
+      inspectedCitizenId = nearCit.dqn?.id || nearCit.id || null;
+      const d = nearCit.dqn;
+      $('dqn-name').textContent = d?.name || nearCit.name || 'Citizen';
+      $('dqn-job').textContent = d?.job || nearCit.role || 'Resident';
+      $('dqn-action').textContent = d?.actionLabel || (nearCit.mood || 'IDLE').toUpperCase();
+      $('dqn-dest').textContent = d?.statusText || 'Strolling Manhattan';
+      const money = d?.money ?? 25;
+      const food = d?.food ?? 5;
+      const energy = d?.energy ?? 75;
+      const health = d?.health ?? 9;
+      $('d-money').style.width = `${Math.min(100, (money / 80) * 100)}%`;
+      $('d-food').style.width = `${Math.min(100, (food / 12) * 100)}%`;
+      $('d-energy').style.width = `${Math.min(100, energy)}%`;
+      $('d-health').style.width = `${Math.min(100, (health / 10) * 100)}%`;
+      $('dv-money').textContent = `$${Math.round(money)}`;
+      $('dv-food').textContent = `${food.toFixed(0)}`;
+      $('dv-energy').textContent = `${Math.round(energy)}%`;
+      $('dv-health').textContent = `${health.toFixed(0)}`;
+      const qv = d?.qValues || { rest: 0, work: 0, buy_food: 0, ally: 0 };
+      const vals = Object.values(qv);
+      const qMin = Math.min(...vals);
+      const qSpan = Math.max(1, Math.max(...vals) - qMin);
+      for (const act of ['rest', 'work', 'buy_food', 'ally']) {
+        const bar = $(`q-${act}`);
+        const col = document.querySelector(`.q-col[data-act="${act}"]`);
+        if (bar) bar.style.height = `${Math.max(12, Math.round(((qv[act] - qMin) / qSpan) * 100))}%`;
+        if (col) col.classList.toggle('win', d?.action === act);
+      }
+      const al = d?.allies?.length ? d.allies.join(', ') : 'none yet';
+      $('dqn-allies').textContent = `Allies: ${al}`;
+    }
+  }
 
   // Contextual prompt
   const promptEl = $('prompt');
@@ -330,8 +380,8 @@ function updateCamera(dt, carState, pState) {
 
   const baseYaw = (inCar ? carState.yaw : currentCamYaw) + camYawOffset;
   let dist = (inCar ? 9.5 : 5.2) * camZoom;
-  let height = (inCar ? 3.8 : 2.3) + camPitch * 6.5;
-  let lookY = inCar ? 1.35 : 1.45;
+  let height = (inCar ? 3.3 : 2.1) + camPitch * 6.5;
+  let lookY = inCar ? 2.65 : 2.05;
   if (camMode === 1) {
     dist = (inCar ? 16.5 : 9.0) * camZoom;
     height = (inCar ? 7.2 : 4.6) + camPitch * 8.0;
@@ -397,7 +447,7 @@ async function runGossipTick(carState, pState) {
   const fx = inCar ? carState.x : pState.x;
   const fz = inCar ? carState.z : pState.z;
   const dist = getDistrictAt(fx, fz);
-  const res = await qwen.think(pick, `${dist.name}, Manhattan (${TIME_MODES[timeIdx]})`);
+  const res = await qwen.think(pick, `${dist.name}, Manhattan (${TIME_MODES[timeIdx]})`, pick.dqn || null);
   if (res && res.say) {
     addChatter(pick, res.say, res.thought);
     characters.setNPCBubble(pick.id, res.say, res.mood);
@@ -448,6 +498,9 @@ window.addEventListener('keydown', (e) => {
     toast(['Chase Camera', 'Wide Chase', 'Manhattan Helicopter'][camMode], 1.8);
   } else if (e.code === 'KeyN') {
     cycleTimeOfDay();
+  } else if (e.code === 'KeyL') {
+    showVenueLabels = !showVenueLabels;
+    toast(`Neighborhood signs: ${showVenueLabels ? 'ON' : 'OFF'}`, 1.8);
   } else if (e.code === 'KeyT') {
     const car = vehicles.getPlayerCar();
     const pl = characters.getPlayer();
@@ -490,9 +543,42 @@ $('btn-tp-cp')?.addEventListener('click', () => teleportTo('centralPark'));
 $('btn-tp-bb')?.addEventListener('click', () => teleportTo('brooklynBridge'));
 $('btn-tp-hud')?.addEventListener('click', () => teleportTo('hudsonPier'));
 $('btn-time')?.addEventListener('click', cycleTimeOfDay);
+$('btn-signs')?.addEventListener('click', () => {
+  showVenueLabels = !showVenueLabels;
+  toast(`Neighborhood signs: ${showVenueLabels ? 'ON' : 'OFF'}`, 1.8);
+});
 $('btn-car')?.addEventListener('click', () => { vehicles?.cyclePlayerCar(); toast(`Switched to ${vehicles?.getPlayerCar()?.spec?.name}`, 2.0); });
 $('btn-cam')?.addEventListener('click', () => { camMode = (camMode + 1) % 3; });
 $('btn-chat-close')?.addEventListener('click', closeChat);
+
+async function sendCitizenAction(action, cost = 0) {
+  if (!inspectedCitizenId) return;
+  if (cost > 0 && playerCash < cost) {
+    toast('Not enough cash!', 2.0);
+    return;
+  }
+  try {
+    const r = await fetch('/world-action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, agentId: inspectedCitizenId, amount: cost || 10 }),
+    });
+    const j = await r.json();
+    if (j && j.ok) {
+      if (cost > 0) playerCash -= cost;
+      if (j.agent) characters?.updateCitizenFromAction(j.agent);
+      toast(j.message || 'Action applied!', 2.4);
+      void characters?.pollDqnWorld();
+    } else {
+      toast('DQN world offline — start agent_world.py', 2.4);
+    }
+  } catch {
+    toast('DQN world offline — start agent_world.py', 2.4);
+  }
+}
+$('btn-tip')?.addEventListener('click', () => { void sendCitizenAction('tip', 10); });
+$('btn-feed')?.addEventListener('click', () => { void sendCitizenAction('feed', 8); });
+$('btn-ally')?.addEventListener('click', () => { void sendCitizenAction('befriend', 0); });
 
 $('chat-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -511,7 +597,7 @@ $('chat-form')?.addEventListener('submit', async (e) => {
   const car = vehicles.getPlayerCar();
   const dist = getDistrictAt(car.x, car.z);
   try {
-    const res = await qwen.chat(npc, msg, `${dist.name}, Manhattan`);
+    const res = await qwen.chat(npc, msg, `${dist.name}, Manhattan`, npc.dqn || null);
     const nm = document.createElement('div');
     nm.className = 'chat-msg npc';
     nm.textContent = res.reply;
@@ -536,12 +622,14 @@ async function boot() {
     world = await buildManhattanWorld(scene, renderer, gltfLoader, (frac, msg) => {
       setProgress(10 + frac * 55, msg || 'Streaming Manhattan city chunks…');
     });
-    world.setTimeOfDay('dusk');
+    world.setTimeOfDay('day');
 
     setProgress(68, 'Loading Ferrari 458, Hyper Concept, NYC taxis & traffic…');
     vehicles = new VehicleSystem(scene, gltfLoader, world);
     await vehicles.init((frac, msg) => setProgress(68 + frac * 15, msg || 'Loading vehicles…'));
-    vehicles.setNightMode(true);
+    vehicles.setNightMode(false);
+    bloomPass.strength = 0.08;
+    bloomPass.threshold = 1.15;
 
     // Spawn player in Times Square right on Broadway / 7th Ave!
     const ts = latLonToWorld(LANDMARKS.timesSquare.lat, LANDMARKS.timesSquare.lon);
@@ -603,6 +691,7 @@ async function boot() {
         world.update(dt, inCar ? curCar.x : curPl.x, inCar ? curCar.z : curPl.z);
         updateCamera(dt, curCar, curPl);
         characters.updateLabels(camera, window.innerWidth, window.innerHeight);
+        world.updateVenueLabels?.(camera, window.innerWidth, window.innerHeight, showVenueLabels && mode === 'play');
         updateHUD(dt, curCar, curPl);
         void runGossipTick(curCar, curPl);
 

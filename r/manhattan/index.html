@@ -30,19 +30,19 @@
   <!-- Title Overlay -->
   <div id="title-overlay" hidden>
     <div class="title-card">
-      <div class="eyebrow">MANHATTAN ISLAND · REAL STREETS, BRIDGES & RIVERS</div>
+      <div class="eyebrow">FREE CITY · MANHATTAN · REAL OPEN DATA + LIVE DQN + QWEN 4B</div>
       <h1>OVER<span>DRIVE</span></h1>
-      <p>Drive a Ferrari, weave through real yellow taxis, cross the Brooklyn Bridge, race around Central Park & Times Square, and talk live with Juno, Silk, Mira & Guy powered by local Qwen 3.5 4B.</p>
-      <button id="btn-play" class="cta">Enter Manhattan</button>
+      <p>Explore a bright, sunny Manhattan filled with real grocery stores, bodegas, coffee shops, offices, banks & subways. Every citizen runs a live Deep-Q-Network brain alongside local Qwen 3.5 4B personalities — just like Free Guy.</p>
+      <button id="btn-play" class="cta">Enter Free City</button>
       <div class="controls-grid">
         <span><kbd>WASD</kbd> Drive / Walk</span>
         <span><kbd>Shift</kbd> Nitro / Sprint</span>
         <span><kbd>Space</kbd> Drift / Handbrake</span>
         <span><kbd>E</kbd> Enter / Exit Car</span>
         <span><kbd>T</kbd> Talk to NPC (Qwen)</span>
-        <span><kbd>C</kbd> Cycle Car (Ferrari/Concept/Taxi/Cop)</span>
+        <span><kbd>C</kbd> Cycle Car · <kbd>L</kbd> Signs</span>
         <span><kbd>V</kbd> Camera View</span>
-        <span><kbd>N</kbd> Toggle Day / Dusk / Night</span>
+        <span><kbd>N</kbd> Day / Dusk / Night</span>
       </div>
     </div>
   </div>
@@ -70,9 +70,45 @@
         <button class="chip" id="btn-tp-cp">Central Pk</button>
         <button class="chip" id="btn-tp-bb">Brooklyn Br</button>
         <button class="chip" id="btn-tp-hud">Hudson R.</button>
-        <button class="chip" id="btn-time">Dusk</button>
+        <button class="chip" id="btn-time">Day</button>
+        <button class="chip" id="btn-signs">Signs [L]</button>
         <button class="chip" id="btn-car">Car [C]</button>
         <button class="chip" id="btn-cam">Cam [V]</button>
+      </div>
+      <!-- Free Guy Glasses Citizen Inspector (Live DQN) -->
+      <div class="glass dqn-card" id="dqn-card">
+        <div class="dqn-head">
+          <span class="dqn-pill" id="dqn-eco">DQN · Loading…</span>
+          <span class="dqn-day" id="dqn-day">DAY 1</span>
+        </div>
+        <div class="dqn-who">
+          <div>
+            <div class="dqn-name" id="dqn-name">Scanning neighborhood…</div>
+            <div class="dqn-job" id="dqn-job">Walk near any citizen</div>
+          </div>
+          <span class="dqn-action" id="dqn-action">IDLE</span>
+        </div>
+        <div class="dqn-dest" id="dqn-dest"></div>
+        <div class="dqn-bars">
+          <div class="d-row"><label>CASH</label><div class="d-track"><div id="d-money" class="d-fill money"></div></div><span id="dv-money">$0</span></div>
+          <div class="d-row"><label>FOOD</label><div class="d-track"><div id="d-food" class="d-fill food"></div></div><span id="dv-food">0</span></div>
+          <div class="d-row"><label>NRG</label><div class="d-track"><div id="d-energy" class="d-fill energy"></div></div><span id="dv-energy">0%</span></div>
+          <div class="d-row"><label>HP</label><div class="d-track"><div id="d-health" class="d-fill health"></div></div><span id="dv-health">0</span></div>
+        </div>
+        <div class="q-grid" id="dqn-qgrid">
+          <div class="q-col" data-act="rest"><span>RST</span><div class="q-bar"><div id="q-rest"></div></div></div>
+          <div class="q-col" data-act="work"><span>WRK</span><div class="q-bar"><div id="q-work"></div></div></div>
+          <div class="q-col" data-act="buy_food"><span>EAT</span><div class="q-bar"><div id="q-buy_food"></div></div></div>
+          <div class="q-col" data-act="ally"><span>ALY</span><div class="q-bar"><div id="q-ally"></div></div></div>
+        </div>
+        <div class="dqn-foot">
+          <span id="dqn-allies">Allies: —</span>
+          <div class="dqn-btns">
+            <button class="mini-chip" id="btn-tip" title="Give $10 (Live DQN reward)">+$10</button>
+            <button class="mini-chip" id="btn-feed" title="Buy food for citizen">Feed</button>
+            <button class="mini-chip" id="btn-ally" title="Become allies">Ally</button>
+          </div>
+        </div>
       </div>
     </div>
 

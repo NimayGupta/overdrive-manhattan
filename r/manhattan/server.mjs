@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.argv[2] || 8770);
 const QWEN_PORT = Number(process.argv[3] || 8766);
+const DQN_PORT = Number(process.argv[4] || 8768);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -25,34 +26,49 @@ const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-function proxyQwen(req, res) {
-  const opts = {
-    hostname: '127.0.0.1',
-    port: QWEN_PORT,
-    path: req.url,
-    method: req.method,
-    headers: { 'content-type': req.headers['content-type'] || 'application/json' },
-    timeout: 48000,
-  };
-  const pr = http.request(opts, (up) => {
-    res.writeHead(up.statusCode || 502, {
-      'Content-Type': up.headers['content-type'] || 'application/json',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-    });
-    up.pipe(res);
-  });
-  pr.on('error', () => {
-    if (!res.headersSent) {
-      res.writeHead(503, {
-        'Content-Type': 'application/json',
+function proxyLocal(req, res, targetPort, offlineBody) {
+  const sendRequest = (bodyBuf) => {
+    const headers = { 'content-type': req.headers['content-type'] || 'application/json' };
+    if (bodyBuf && bodyBuf.length > 0) {
+      headers['content-length'] = String(bodyBuf.length);
+    }
+    const opts = {
+      hostname: '127.0.0.1',
+      port: targetPort,
+      path: req.url,
+      method: req.method,
+      headers,
+      timeout: 48000,
+    };
+    const pr = http.request(opts, (up) => {
+      res.writeHead(up.statusCode || 502, {
+        'Content-Type': up.headers['content-type'] || 'application/json',
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'no-store',
       });
-    }
-    res.end('{"ok":false,"ready":false,"offline":true}');
-  });
-  req.pipe(pr);
+      up.pipe(res);
+    });
+    pr.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(503, {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store',
+        });
+      }
+      res.end(offlineBody || '{"ok":false,"ready":false,"offline":true}');
+    });
+    if (bodyBuf && bodyBuf.length > 0) pr.write(bodyBuf);
+    pr.end();
+  };
+
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => sendRequest(Buffer.concat(chunks)));
+  } else {
+    sendRequest(null);
+  }
 }
 
 const server = http.createServer((req, res) => {
@@ -70,7 +86,10 @@ const server = http.createServer((req, res) => {
     return res.end();
   }
   if (cleanUrl === '/health' || cleanUrl === '/agent-mind' || cleanUrl === '/chat' || cleanUrl === '/decision' || cleanUrl === '/agent-plan') {
-    return proxyQwen(req, res);
+    return proxyLocal(req, res, QWEN_PORT);
+  }
+  if (cleanUrl === '/health-world' || cleanUrl === '/world-state' || cleanUrl === '/world-action' || cleanUrl.startsWith('/agent/')) {
+    return proxyLocal(req, res, DQN_PORT, '{"ok":false,"ready":false,"offline":true,"agents":[]}');
   }
   const rel = path.normalize(decodeURIComponent(cleanUrl === '/' ? '/index.html' : cleanUrl)).replace(/^([/\\])+/, '');
   const full = path.resolve(ROOT, rel);
@@ -99,5 +118,5 @@ const server = http.createServer((req, res) => {
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Overdrive: Manhattan (Node.js) LIVE at http://127.0.0.1:${PORT}/ (Qwen -> :${QWEN_PORT})`);
+  console.log(`Overdrive: Manhattan (Node.js) LIVE at http://127.0.0.1:${PORT}/ (Qwen -> :${QWEN_PORT}, DQN -> :${DQN_PORT})`);
 });

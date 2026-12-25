@@ -12,6 +12,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 QWEN_UPSTREAM = "http://127.0.0.1:8766"
+DQN_UPSTREAM = "http://127.0.0.1:8768"
 
 MIME_TYPES = {
     ".js": "text/javascript; charset=utf-8",
@@ -64,8 +65,8 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
         self._send_cors("no-store")
         self.end_headers()
 
-    def _proxy_qwen(self, method="GET"):
-        target = QWEN_UPSTREAM + self.path
+    def _proxy_upstream(self, base_url, method="GET"):
+        target = base_url + self.path
         body = None
         headers = {}
         if method == "POST":
@@ -110,7 +111,10 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         if clean == "/health":
-            self._proxy_qwen("GET")
+            self._proxy_upstream(QWEN_UPSTREAM, "GET")
+            return
+        if clean in ("/health-world", "/world-state") or clean.startswith("/agent/"):
+            self._proxy_upstream(DQN_UPSTREAM, "GET")
             return
         fpath = self._safe_path(self.path)
         if not fpath or not os.path.isfile(fpath):
@@ -151,7 +155,10 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         clean = self.path.split("?", 1)[0]
         if clean in ("/agent-mind", "/chat", "/decision", "/agent-plan"):
-            self._proxy_qwen("POST")
+            self._proxy_upstream(QWEN_UPSTREAM, "POST")
+            return
+        if clean == "/world-action":
+            self._proxy_upstream(DQN_UPSTREAM, "POST")
             return
         self.send_response(404)
         self.end_headers()
@@ -165,10 +172,12 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8770)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--qwen-url", default="http://127.0.0.1:8766")
+    ap.add_argument("--dqn-url", default="http://127.0.0.1:8768")
     args = ap.parse_args()
     QWEN_UPSTREAM = args.qwen_url.rstrip("/")
+    DQN_UPSTREAM = args.dqn_url.rstrip("/")
     server = FastThreadingServer((args.host, args.port), ManhattanHandler)
-    print(f"Overdrive: Manhattan Edition LIVE at http://{args.host}:{args.port}/ (Qwen -> {QWEN_UPSTREAM})", flush=True)
+    print(f"Overdrive: Manhattan Edition LIVE at http://{args.host}:{args.port}/ (Qwen -> {QWEN_UPSTREAM}, DQN -> {DQN_UPSTREAM})", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

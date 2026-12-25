@@ -18,7 +18,7 @@ body.loading-mode #hud, body.title-mode #hud { display: none; }
 
 #loading-overlay, #title-overlay {
   position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-  z-index: 40; background: radial-gradient(circle at 50% 45%, rgba(28, 18, 52, 0.55), rgba(6, 9, 20, 0.88));
+  z-index: 40; background: radial-gradient(circle at 50% 35%, rgba(62, 168, 255, 0.36), rgba(11, 27, 54, 0.68));
   backdrop-filter: blur(8px);
 }
 #loading-overlay[hidden], #title-overlay[hidden], #chat-modal[hidden], #prompt[hidden] { display: none !important; }
@@ -128,8 +128,66 @@ kbd {
 #npc-labels { position: fixed; inset: 0; pointer-events: none; z-index: 8; }
 .npc-pill {
   position: absolute; transform: translate(-50%, -100%); padding: 2px 8px; border-radius: 99px;
-  background: rgba(7, 11, 24, 0.88); border: 1px solid rgba(255,255,255,0.22); font-size: 11px; font-weight: 800; white-space: nowrap;
+  background: rgba(9, 18, 34, 0.88); border: 1px solid rgba(94, 242, 223, 0.45); font-size: 11px; font-weight: 800; white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
 }
+.citizen-pill {
+  position: absolute; transform: translate(-50%, -100%); display: none; align-items: center; gap: 5px;
+  padding: 2px 7px; border-radius: 99px; background: rgba(11, 22, 42, 0.82);
+  border: 1px solid rgba(64, 217, 255, 0.45); font-size: 10px; font-weight: 700; white-space: nowrap;
+}
+.citizen-pill .c-name { color: #f8fafc; }
+.citizen-pill .c-act { color: #40d9ff; font-weight: 800; font-size: 9px; letter-spacing: 0.04em; }
+
+.venue-pill {
+  position: absolute; transform: translate(-50%, -100%); display: none; align-items: center; gap: 5px;
+  padding: 2px 7px 2px 3px; border-radius: 99px; background: rgba(10, 18, 34, 0.84);
+  border: 1px solid rgba(255,255,255,0.28); font-size: 10px; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0,0,0,0.26);
+}
+.venue-pill .v-tag {
+  padding: 1px 5px; border-radius: 99px; color: #fff; font-size: 8.5px; font-weight: 900; letter-spacing: 0.06em;
+}
+.venue-pill .v-name { color: #f8fafc; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Free Guy Glasses-View Citizen Inspector Card (Live DQN) */
+.dqn-card {
+  width: 268px; padding: 10px 12px; margin-top: 2px;
+  background: rgba(10, 18, 34, 0.84); border: 1px solid rgba(64, 217, 255, 0.36);
+}
+.dqn-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 10px; font-weight: 800; }
+.dqn-pill { color: #40d9ff; letter-spacing: 0.04em; }
+.dqn-day { color: #facc15; letter-spacing: 0.08em; }
+.dqn-who { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dqn-name { font-size: 13px; font-weight: 800; color: #fff; }
+.dqn-job { font-size: 10px; color: #b6c4e0; }
+.dqn-action {
+  font-size: 9px; font-weight: 900; letter-spacing: 0.08em; padding: 2px 7px; border-radius: 99px;
+  background: rgba(64, 217, 255, 0.18); color: #40d9ff; border: 1px solid rgba(64, 217, 255, 0.45);
+}
+.dqn-dest { font-size: 10px; color: #dbeafe; margin: 4px 0 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dqn-bars { display: grid; gap: 4px; }
+.d-row { display: grid; grid-template-columns: 32px 1fr 30px; align-items: center; gap: 6px; font-size: 9.5px; font-weight: 800; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+.d-track { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.12); overflow: hidden; }
+.d-fill { height: 100%; width: 50%; border-radius: 99px; transition: width 0.25s ease; }
+.d-fill.money { background: #4ade80; }
+.d-fill.food { background: #fbbf24; }
+.d-fill.energy { background: #38bdf8; }
+.d-fill.health { background: #fb7185; }
+.q-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(255,255,255,0.12); }
+.q-col { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 8.5px; font-weight: 800; color: #94a3b8; }
+.q-col.win { color: #40d9ff; }
+.q-bar { width: 100%; height: 18px; border-radius: 4px; background: rgba(255,255,255,0.08); display: flex; align-items: flex-end; overflow: hidden; }
+.q-bar > div { width: 100%; height: 30%; background: rgba(148, 163, 184, 0.65); transition: height 0.25s ease; }
+.q-col.win .q-bar > div { background: #40d9ff; }
+.dqn-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 7px; font-size: 9.5px; color: #cbd5e1; }
+#dqn-allies { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 132px; }
+.dqn-btns { display: flex; gap: 4px; }
+.mini-chip {
+  cursor: pointer; border: 1px solid rgba(64, 217, 255, 0.42); background: rgba(15, 29, 52, 0.9); color: #e0f2fe;
+  font-size: 9.5px; font-weight: 800; padding: 2px 6px; border-radius: 6px;
+}
+.mini-chip:hover { background: #0284c7; color: #fff; }
 
 #chat-modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(4, 7, 16, 0.45); pointer-events: auto; }
 .chat-card { width: min(500px, 92vw); padding: 16px; display: flex; flex-direction: column; gap: 10px; }

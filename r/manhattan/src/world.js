@@ -80,34 +80,38 @@ const TIME_PRESETS = {
     exposure: 1.04,
   },
   day: {
-    zenith: 0x286bc2,
-    mid: 0x67a7ea,
-    horizon: 0xd6eafb,
-    sunGlow: 0xfff5d4,
-    ground: 0x697686,
+    zenith: 0x2682ee,
+    mid: 0x67b6ff,
+    horizon: 0xc2e6ff,
+    sunGlow: 0xfff8de,
+    ground: 0x8a95a3,
     cloudTint: 0xffffff,
     stars: 0.0,
-    cityGlow: 0.08,
-    sunDir: new THREE.Vector3(-0.48, 0.72, 0.50).normalize(),
-    sunColor: 0xfff2d2,
-    sunIntensity: 2.55,
-    hemiSky: 0x9ed0ff,
-    hemiGround: 0x5c5b56,
-    hemiIntensity: 1.05,
-    fillColor: 0xb8dcff,
-    fillIntensity: 0.45,
-    fogColor: 0xbfd7ed,
-    fogDensity: 0.00022,
-    waterSun: 0xfff5d6,
-    waterColor: 0x10476a,
-    waterDistortion: 1.8,
-    wallEmissive: 0.12,
-    landmarkNeon: 0.38,
+    cityGlow: 0.03,
+    sunDir: new THREE.Vector3(-0.46, 0.74, 0.49).normalize(),
+    sunColor: 0xfff4de,
+    sunIntensity: 2.80,
+    hemiSky: 0x99d0ff,
+    hemiGround: 0x7c7970,
+    hemiIntensity: 1.42,
+    fillColor: 0xbce0ff,
+    fillIntensity: 0.65,
+    fogColor: 0xc7e3fb,
+    fogDensity: 0.00017,
+    waterSun: 0xfff8e2,
+    waterColor: 0x1d85c4,
+    waterDistortion: 1.6,
+    wallEmissive: 0.06,
+    landmarkNeon: 0.55,
     landmarkWindow: 0.05,
-    lampBulb: 0.08,
-    roadRoughness: 0.86,
-    roadMetalness: 0.12,
-    exposure: 0.98,
+    lampBulb: 0.06,
+    roadColor: 0x626a78,
+    landColor: 0xe3dfd6,
+    parkColor: 0x62ba5e,
+    roofColor: 0x8b95a6,
+    roadRoughness: 0.88,
+    roadMetalness: 0.03,
+    exposure: 1.09,
   },
 };
 
@@ -903,18 +907,20 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     return res.json();
   };
 
-  const [manifest, colliders, trafficLanes, propsData, landmarksManifest] = await Promise.all([
+  const [manifest, colliders, trafficLanes, propsData, landmarksManifest, venuesPayload] = await Promise.all([
     fetchJson('./assets/city/manifest.json'),
     fetchJson('./assets/data/colliders.json'),
     fetchJson('./assets/data/traffic_lanes.json'),
     fetchJson('./assets/data/props_placements.json'),
     fetchJson('./assets/city/landmarks/nyc_landmarks_manifest.json').catch(() => []),
+    fetchJson('./assets/data/venues_manhattan.json').catch(() => ({ venues: [] })),
   ]);
+  const venues = Array.isArray(venuesPayload?.venues) ? venuesPayload.venues : [];
 
-  report(0.10, 'Synthesizing procedural sky, glass facades & river shaders…');
+  report(0.10, 'Synthesizing sunny Free-City sky, glass facades & river shaders…');
 
   // --- Sky Dome, Lighting & Cached PMREM Environments ---
-  const initialPreset = TIME_PRESETS.dusk;
+  const initialPreset = TIME_PRESETS.day;
   const skyMaterial = createSkyMaterial(initialPreset);
   const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(9500, 36, 20), skyMaterial);
   skyMesh.name = 'manhattan_sky';
@@ -992,12 +998,12 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   });
 
   const wallMaterials = {
-    vertexColored: makeWallMat(0xffffff, 0.42, true),
-    midtownGlass: makeWallMat(0xb6cde8, 0.56, false),
-    midtownStone: makeWallMat(0xd2cddb, 0.34, false),
-    uptownWarm: makeWallMat(0xd8cbb8, 0.24, false),
-    villageBrick: makeWallMat(0xd8baa8, 0.20, false),
-    fidiSteel: makeWallMat(0xa8c2df, 0.58, false),
+    vertexColored: makeWallMat(0xffffff, 0.38, true),
+    midtownGlass: makeWallMat(0xcde2f7, 0.50, false),
+    midtownStone: makeWallMat(0xebe4da, 0.22, false),
+    uptownWarm: makeWallMat(0xf0dfd0, 0.16, false),
+    villageBrick: makeWallMat(0xebd0be, 0.15, false),
+    fidiSteel: makeWallMat(0xc2d8f0, 0.52, false),
   };
   wallMaterials.villageBrick.normalMap = brickNormal;
   wallMaterials.villageBrick.normalScale.set(0.5, 0.5);
@@ -1006,46 +1012,46 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   const allWallMats = Object.values(wallMaterials);
 
   const roadMaterial = new THREE.MeshStandardMaterial({
-    color: 0x626875,
+    color: initialPreset.roadColor || 0x565e6b,
     map: asphaltColor,
     normalMap: asphaltNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.42, 0.42),
     roughness: initialPreset.roadRoughness,
     metalness: initialPreset.roadMetalness,
-    envMapIntensity: 0.22,
+    envMapIntensity: 0.26,
     polygonOffset: true,
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
   });
 
   const roofMaterial = new THREE.MeshStandardMaterial({
-    color: 0x32394a,
-    roughness: 0.92,
+    color: initialPreset.roofColor || 0x7b8696,
+    roughness: 0.90,
     metalness: 0.08,
-    envMapIntensity: 0.35,
+    envMapIntensity: 0.40,
   });
 
   const parkMaterial = new THREE.MeshStandardMaterial({
-    color: 0x6d9c6b,
+    color: initialPreset.parkColor || 0x5cb35a,
     map: grassColor,
     normalMap: grassNormal,
-    normalScale: new THREE.Vector2(0.65, 0.65),
-    roughness: 0.95,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.92,
     metalness: 0.0,
-    envMapIntensity: 0.20,
+    envMapIntensity: 0.22,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
 
   const landMaterial = new THREE.MeshStandardMaterial({
-    color: 0x8a919e,
+    color: initialPreset.landColor || 0xd9d5cc,
     map: sidewalkColor,
     normalMap: sidewalkNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.88,
-    metalness: 0.04,
-    envMapIntensity: 0.32,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.86,
+    metalness: 0.03,
+    envMapIntensity: 0.35,
   });
 
   // --- Hudson & East River Water.js ---
@@ -1491,15 +1497,170 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   propGroups.awnings = buildInstancedGroup(propsGroup, awningModel, pickStreetSpots(3, 80, 40.742, 40.768, 520), { name: 'awnings' });
   propGroups.shopSigns = buildInstancedGroup(propsGroup, shopSignModel, pickStreetSpots(2, 95, 40.740, 40.769, 550), { name: 'shopSigns' });
 
+  // --- Extra Free-City Neighborhood Street Life (benches, bus shelters, bike racks, mailboxes) ---
+  const [busShelterModel, benchModel, bikeRackModel, mailboxModel] = await Promise.all([
+    loadPropParts(gltfLoader, './assets/props/pf_bus-shelter-f786b4.glb', () => buildFallbackBox(3.4, 2.5, 1.5, 0x38bdf8)),
+    loadPropParts(gltfLoader, './assets/props/pf_park-bench-dc8b62.glb', () => buildFallbackBox(1.8, 0.85, 0.65, 0x8b5a2b)),
+    loadPropParts(gltfLoader, './assets/props/pf_bike-rack-a1e7c3.glb', () => buildFallbackBox(2.2, 0.9, 0.6, 0x2563eb)),
+    loadPropParts(gltfLoader, './assets/props/pf_curbside-mailbox-0e0736.glb', () => buildFallbackBox(0.55, 1.25, 0.55, 0x1d4ed8)),
+  ]);
+  propGroups.busShelters = buildInstancedGroup(propsGroup, busShelterModel, pickStreetSpots(13, 30, 40.703, 40.772, 1100), { name: 'busShelters' });
+  propGroups.benches = buildInstancedGroup(propsGroup, benchModel, pickStreetSpots(7, 56, 40.703, 40.772, 950), { name: 'benches' });
+  propGroups.bikeRacks = buildInstancedGroup(propsGroup, bikeRackModel, pickStreetSpots(11, 34, 40.703, 40.772, 900), { name: 'bikeRacks' });
+  propGroups.mailboxes = buildInstancedGroup(propsGroup, mailboxModel, pickStreetSpots(12, 30, 40.703, 40.772, 900), { name: 'mailboxes' });
+
+  // --- Real Manhattan Venue Storefront Awnings, Sign Totems & Floating POI Badges ---
+  const venuesGroup = new THREE.Group();
+  venuesGroup.name = 'manhattan_venues';
+  scene.add(venuesGroup);
+
+  const venueLabelContainer = document.createElement('div');
+  venueLabelContainer.id = 'venue-labels';
+  venueLabelContainer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:7;';
+  document.body.appendChild(venueLabelContainer);
+
+  const VENUE_TYPE_COLOR = {
+    grocery: 0x27a85e,
+    bodega: 0x16a34a,
+    cafe: 0x1fb5ad,
+    restaurant: 0xf97316,
+    pizza: 0xe84a43,
+    diner: 0xf59e0b,
+    bakery: 0xea580c,
+    pharmacy: 0xdc2626,
+    bank: 0x2563eb,
+    office: 0x3b82f6,
+    apartment: 0x6366f1,
+    hotel: 0x0ea5e9,
+    retail: 0xec4899,
+    subway: 0x10b981,
+    park: 0x22c55e,
+  };
+
+  // Colorful striped storefront awnings & bold street-level sign kiosks instanced by category color!
+  const awningGeo = new THREE.BoxGeometry(5.8, 0.72, 2.2);
+  const totemPostGeo = new THREE.CylinderGeometry(0.11, 0.13, 4.4, 6);
+  totemPostGeo.translate(0, 2.2, 0);
+  const totemSignGeo = new THREE.BoxGeometry(2.8, 1.15, 0.28);
+  totemSignGeo.translate(0, 4.35, 0);
+
+  const validVenues = venues.filter((v) => Number.isFinite(v?.sidewalkX ?? v?.x) && Number.isFinite(v?.sidewalkZ ?? v?.z));
+  const placedVenues = validVenues.filter((v) => isClearOfSpawns(v.sidewalkX ?? v.x, v.sidewalkZ ?? v.z, 14));
+
+  if (placedVenues.length > 0) {
+    const awningMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0.08 });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.5, metalness: 0.5 });
+    const signMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.12 });
+
+    const awningInst = new THREE.InstancedMesh(awningGeo, awningMat, placedVenues.length);
+    const postInst = new THREE.InstancedMesh(totemPostGeo, postMat, placedVenues.length);
+    const signInst = new THREE.InstancedMesh(totemSignGeo, signMat, placedVenues.length);
+    awningInst.frustumCulled = false;
+    postInst.frustumCulled = false;
+    signInst.frustumCulled = false;
+
+    const m = new THREE.Matrix4();
+    const rot = new THREE.Quaternion();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const unit = new THREE.Vector3(1, 1, 1);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < placedVenues.length; i++) {
+      const v = placedVenues[i];
+      const vx = v.sidewalkX ?? v.x;
+      const vz = v.sidewalkZ ?? v.z;
+      const yaw = Math.floor(hash2D(vx, vz) * 4) * (Math.PI * 0.5);
+      rot.setFromAxisAngle(yAxis, yaw);
+      m.compose(new THREE.Vector3(vx, 3.35, vz), rot, unit);
+      awningInst.setMatrixAt(i, m);
+      m.compose(new THREE.Vector3(vx, 0.30, vz), rot, unit);
+      postInst.setMatrixAt(i, m);
+      signInst.setMatrixAt(i, m);
+
+      const hex = VENUE_TYPE_COLOR[v.type] || 0x3b82f6;
+      tmpCol.setHex(hex);
+      awningInst.setColorAt(i, tmpCol);
+      signInst.setColorAt(i, tmpCol);
+    }
+    awningInst.instanceMatrix.needsUpdate = true;
+    postInst.instanceMatrix.needsUpdate = true;
+    signInst.instanceMatrix.needsUpdate = true;
+    if (awningInst.instanceColor) awningInst.instanceColor.needsUpdate = true;
+    if (signInst.instanceColor) signInst.instanceColor.needsUpdate = true;
+    venuesGroup.add(awningInst, postInst, signInst);
+  }
+
+  // Create pooled DOM badges (max 12 visible nearest venues at once for clean Free-City UI!)
+  const MAX_VENUE_BADGES = 12;
+  const venueBadges = [];
+  for (let i = 0; i < MAX_VENUE_BADGES; i++) {
+    const el = document.createElement('div');
+    el.className = 'venue-pill';
+    el.style.display = 'none';
+    const tag = document.createElement('span');
+    tag.className = 'v-tag';
+    const nm = document.createElement('span');
+    nm.className = 'v-name';
+    el.append(tag, nm);
+    venueLabelContainer.appendChild(el);
+    venueBadges.push({ el, tag, nm });
+  }
+  const _venueProj = new THREE.Vector3();
+
+  function updateVenueLabels(camera, width, height, enabled = true) {
+    if (!enabled || !camera || !placedVenues.length) {
+      for (const b of venueBadges) b.el.style.display = 'none';
+      return;
+    }
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+    const maxD2 = 220 * 220;
+    const near = [];
+    for (let i = 0; i < placedVenues.length; i++) {
+      const v = placedVenues[i];
+      const vx = v.sidewalkX ?? v.x;
+      const vz = v.sidewalkZ ?? v.z;
+      const d2 = (vx - cx) * (vx - cx) + (vz - cz) * (vz - cz);
+      if (d2 <= maxD2) near.push({ v, vx, vz, d2 });
+    }
+    near.sort((a, b) => (a.d2 - b.d2) - ((a.v.source === 'curated' ? 1200 : 0) - (b.v.source === 'curated' ? 1200 : 0)));
+
+    let shown = 0;
+    for (let i = 0; i < near.length && shown < MAX_VENUE_BADGES; i++) {
+      const { v, vx, vz, d2 } = near[i];
+      _venueProj.set(vx, 5.8, vz).project(camera);
+      if (_venueProj.z < -1 || _venueProj.z > 1) continue;
+      const sx = (_venueProj.x * 0.5 + 0.5) * width;
+      const sy = (-_venueProj.y * 0.5 + 0.5) * height;
+      if (sx < 54 || sx > width - 54 || sy < 44 || sy > height - 86) continue;
+      if (sx < 325 && sy < 190) continue;
+      if (sx > width - 295 && sy < 395) continue;
+      const b = venueBadges[shown++];
+      const col = v.color || '#3b82f6';
+      b.tag.textContent = v.badge || String(v.type || 'SHOP').toUpperCase();
+      b.tag.style.background = col;
+      b.nm.textContent = v.name;
+      b.el.style.borderColor = col;
+      b.el.style.left = `${Math.round(sx)}px`;
+      b.el.style.top = `${Math.round(sy)}px`;
+      const dist = Math.sqrt(d2);
+      b.el.style.opacity = dist < 85 ? '0.96' : String(Math.max(0.45, 1 - (dist - 85) / 80).toFixed(2));
+      b.el.style.display = 'flex';
+    }
+    for (let i = shown; i < MAX_VENUE_BADGES; i++) {
+      venueBadges[i].el.style.display = 'none';
+    }
+  }
+
   // Track halo mesh/material cleanly in setTimeOfDay
   const lampHaloMesh = propGroups.lampHalos?.[0] || null;
   const lampHaloMat = lampHaloMesh?.material || null;
 
   // --- Time-of-Day Controller ---
-  let currentTimeOfDay = 'dusk';
+  let currentTimeOfDay = 'day';
 
-  function setTimeOfDay(mode = 'dusk') {
-    const key = TIME_PRESETS[mode] ? mode : 'dusk';
+  function setTimeOfDay(mode = 'day') {
+    const key = TIME_PRESETS[mode] ? mode : 'day';
     const preset = TIME_PRESETS[key];
     currentTimeOfDay = key;
 
@@ -1561,8 +1722,12 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     for (const entry of landmarkWindowMats) {
       entry.mat.emissiveIntensity = preset.landmarkWindow * entry.factor;
     }
+    roadMaterial.color.setHex(preset.roadColor || 0x626875);
     roadMaterial.roughness = preset.roadRoughness;
     roadMaterial.metalness = preset.roadMetalness;
+    landMaterial.color.setHex(preset.landColor || 0x8a919e);
+    parkMaterial.color.setHex(preset.parkColor || 0x6d9c6b);
+    roofMaterial.color.setHex(preset.roofColor || 0x32394a);
     bulbMat.emissiveIntensity = preset.lampBulb;
     if (lampHaloMesh && lampHaloMat) {
       lampHaloMesh.visible = key !== 'day';
@@ -1576,8 +1741,8 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     return key;
   }
 
-  // Apply default vibrant Manhattan dusk immediately
-  setTimeOfDay('dusk');
+  // Apply bright sunny Free-City daytime immediately!
+  setTimeOfDay('day');
 
   // --- Spatial Hash Building Collider ---
   const resolveCircle = createColliderResolver(colliders);
@@ -1630,6 +1795,8 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     chunkRecords,
     landmarks,
     propGroups,
+    venues: placedVenues,
+    updateVenueLabels,
     get timeOfDay() {
       return currentTimeOfDay;
     },

@@ -21,10 +21,12 @@ const PEDESTRIAN_MODEL_POOL = [
   './assets/chars/modular_women_suit.glb',
 ];
 
-const PEDESTRIAN_COUNT = 28;
+const PEDESTRIAN_COUNT = 36;
 const PED_RECYCLE_RADIUS = 320;
 const PED_GRID_CELL = 200;
 const LABEL_MAX_DIST = 140;
+const CITIZEN_LABEL_MAX_DIST = 34;
+const MAX_CITIZEN_LABELS = 6;
 const PLAYER_RADIUS = 0.45;
 const PLAYER_WALK_SPEED = 5.0;
 const PLAYER_SPRINT_SPEED = 10.2;
@@ -233,8 +235,8 @@ function buildProceduralClipsForRig(root) {
       twist: sway * 0.03,
       headYaw: Math.sin(ph + 1.1) * 0.07,
       headPitch: b * -0.02,
-      armLowerL: 1.32 + b * 0.025,
-      armLowerR: 1.32 + b * 0.025,
+      armLowerL: 1.46 + b * 0.02,
+      armLowerR: 1.46 + b * 0.02,
       armPitchL: -0.04 + b * 0.02,
       armPitchR: -0.04 - b * 0.02,
       elbowL: -0.22 - b * 0.02,
@@ -262,8 +264,8 @@ function buildProceduralClipsForRig(root) {
       twist: s * 0.09,
       headYaw: -s * 0.03,
       headPitch: -Math.abs(s) * 0.015,
-      armLowerL: 1.30,
-      armLowerR: 1.30,
+      armLowerL: 1.44,
+      armLowerR: 1.44,
       armPitchL: s * 0.36,
       armPitchR: -s * 0.36,
       elbowL: -0.28 - Math.max(0, -s) * 0.24,
@@ -441,6 +443,110 @@ export class CharacterSystem {
     this._laneGrid = new Map();
     this._labelContainer = null;
     this._pedFrame = 0;
+    this._dqnOnline = false;
+    this._dqnSummary = null;
+    this._dqnAgents = new Map();
+    this._dqnPollTimer = 0;
+    this._dqnPollBusy = false;
+    this._citizenLabelEls = [];
+  }
+
+  async pollDqnWorld() {
+    if (this._dqnPollBusy) return;
+    this._dqnPollBusy = true;
+    try {
+      const r = await fetch('/world-state', { cache: 'no-store' });
+      if (!r.ok) {
+        this._dqnOnline = false;
+        return;
+      }
+      const data = await r.json();
+      if (data && data.ok && Array.isArray(data.agents)) {
+        this.applyDqnSnapshot(data);
+      }
+    } catch {
+      this._dqnOnline = false;
+    } finally {
+      this._dqnPollBusy = false;
+    }
+  }
+
+  applyDqnSnapshot(data) {
+    this._dqnOnline = true;
+    this._dqnSummary = {
+      alive: data.alive,
+      totalAgents: data.totalAgents,
+      day: data.day,
+      tick: data.tick,
+      avgMoney: data.avgMoney,
+      foodStock: data.foodStock,
+      totalTrades: data.totalTrades,
+      totalAllies: data.totalAllies,
+      trainingSteps: data.trainingSteps,
+      loss: data.loss,
+      actionCounts: data.actionCounts || {},
+      engine: data.engine || 'numpy-dqn',
+      venueCount: data.venueCount || 0,
+    };
+    this._dqnAgents.clear();
+    for (const ag of data.agents) {
+      this._dqnAgents.set(ag.id, ag);
+    }
+    for (const npc of this.npcs) {
+      const rec = this._dqnAgents.get(npc.id);
+      if (rec) npc.dqn = rec;
+    }
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i];
+      const rec = this._dqnAgents.get(`cit_${String(i).padStart(3, '0')}`);
+      if (rec) {
+        ped.dqn = rec;
+        ped.name = rec.name;
+        ped.job = rec.job;
+        ped.color = rec.color;
+      }
+    }
+  }
+
+  updateCitizenFromAction(agentRec) {
+    if (!agentRec || !agentRec.id) return;
+    this._dqnAgents.set(agentRec.id, agentRec);
+    const npc = this.npcs.find((n) => n.id === agentRec.id);
+    if (npc) npc.dqn = agentRec;
+    const ped = this.pedestrians.find((p) => p.dqn?.id === agentRec.id);
+    if (ped) ped.dqn = agentRec;
+  }
+
+  getDqnSummary() {
+    return this._dqnOnline ? this._dqnSummary : null;
+  }
+
+  getCitizenById(id) {
+    if (!id) return null;
+    const npc = this.npcs.find((n) => n.id === id);
+    if (npc) return npc;
+    return this.pedestrians.find((p) => p.dqn?.id === id) || null;
+  }
+
+  getNearestCitizen(x, z, maxDist = 42) {
+    let best = null;
+    let bestD2 = maxDist * maxDist;
+    for (const npc of this.npcs) {
+      const d2 = (npc.x - x) ** 2 + (npc.z - z) ** 2;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = npc;
+      }
+    }
+    for (const ped of this.pedestrians) {
+      if (!ped.dqn) continue;
+      const d2 = (ped.x - x) ** 2 + (ped.z - z) ** 2;
+      if (d2 <= bestD2) {
+        bestD2 = d2;
+        best = ped;
+      }
+    }
+    return best;
   }
 
   _emitProgress(onProgress, ratio, label) {
@@ -931,9 +1037,33 @@ export class CharacterSystem {
       };
       this._placePedOnSidewalk(ped, this.player.x, this.player.z, true);
       if (ped.actions.walk) ped.actions.walk.timeScale = ped.speed / 1.45;
+      ped.dqn = null;
+      ped.name = `Citizen #${i + 1}`;
+      ped.job = 'Resident';
+      ped.color = '#40d9ff';
+      ped.arrived = false;
       this.rootGroup.add(ped.mesh);
       this.pedestrians.push(ped);
     }
+
+    // Pooled Free-Guy glasses status tags for nearby DQN citizens (non-named)
+    this._citizenLabelEls = [];
+    if (this._labelContainer) {
+      for (let i = 0; i < MAX_CITIZEN_LABELS; i++) {
+        const el = document.createElement('div');
+        el.className = 'citizen-pill';
+        el.style.display = 'none';
+        const nm = document.createElement('span');
+        nm.className = 'c-name';
+        const act = document.createElement('span');
+        act.className = 'c-act';
+        el.append(nm, act);
+        this._labelContainer.appendChild(el);
+        this._citizenLabelEls.push({ el, nm, act });
+      }
+    }
+
+    await this.pollDqnWorld();
 
     this._emitProgress(onProgress, 1.0, 'Characters ready.');
     return this;
@@ -1139,6 +1269,41 @@ export class CharacterSystem {
       const ped = this.pedestrians[i];
       const d2 = (ped.x - fx) ** 2 + (ped.z - fz) ** 2;
 
+      if (ped.dqn?.targetVenue && Number.isFinite(ped.dqn.targetVenue.x) && Number.isFinite(ped.dqn.targetVenue.z)) {
+        const tv = ped.dqn.targetVenue;
+        const tvD2 = (tv.x - fx) ** 2 + (tv.z - fz) ** 2;
+        if (tvD2 < 460 * 460) {
+          const tx = tv.x - ped.x;
+          const tz = tv.z - ped.z;
+          const td = Math.hypot(tx, tz);
+          if (td > 3.2) {
+            const step = Math.min(td, ped.speed * 1.15 * dt);
+            const next = this._resolveCircle(ped.x + (tx / td) * step, ped.z + (tz / td) * step, 0.35);
+            ped.x = next.x;
+            ped.z = next.z;
+            ped.yaw = lerpAngle(ped.yaw, Math.atan2(tx, tz), 1 - Math.exp(-7 * dt));
+            ped.arrived = false;
+          } else {
+            ped.arrived = true;
+          }
+          ped.y = this._sampleGroundY(ped.x, ped.z);
+          ped.mesh.position.set(ped.x, ped.y, ped.z);
+          ped.mesh.rotation.y = ped.yaw;
+          const dist = Math.sqrt(d2);
+          const shouldStepAnim = dist < 135 || ((this._pedFrame + i) & 1) === 0;
+          if (shouldStepAnim) {
+            const animDt = dist < 135 ? dt : dt * 2;
+            if (ped.mixer) {
+              this._setAnimState(ped, ped.arrived ? 'idle' : 'walk', 0.25);
+              ped.mixer.update(animDt);
+            } else {
+              this._animateFallback(ped, animDt, ped.arrived ? 0 : 0.9);
+            }
+          }
+          continue;
+        }
+      }
+
       if (d2 > r2Recycle) {
         this._placePedOnSidewalk(ped, fx, fz, false);
         continue;
@@ -1195,6 +1360,12 @@ export class CharacterSystem {
 
     const fx = Number.isFinite(focusPos?.x) ? focusPos.x : this.player.x;
     const fz = Number.isFinite(focusPos?.z) ? focusPos.z : this.player.z;
+
+    this._dqnPollTimer += safeDt;
+    if (this._dqnPollTimer >= 2.2) {
+      this._dqnPollTimer = 0;
+      void this.pollDqnWorld();
+    }
 
     this._updateNPCs(safeDt, safeElapsed, fx, fz);
     this._updatePedestrians(safeDt, fx, fz);
@@ -1306,6 +1477,11 @@ export class CharacterSystem {
         if (npc.bubbleText) {
           npc._labelText.textContent = npc.bubbleText;
           npc._labelText.style.display = 'inline';
+          npc._labelText.style.color = '#f8fafc';
+        } else if (dist < 42 && npc.dqn?.actionLabel) {
+          npc._labelText.textContent = `${npc.dqn.actionLabel} · $${Math.round(npc.dqn.money)}`;
+          npc._labelText.style.display = 'inline';
+          npc._labelText.style.color = '#7de8ff';
         } else if (dist < 38 && npc.mood) {
           npc._labelText.textContent = npc.mood;
           npc._labelText.style.display = 'inline';
@@ -1313,13 +1489,43 @@ export class CharacterSystem {
         } else {
           npc._labelText.style.display = 'none';
         }
-        if (npc.bubbleText) npc._labelText.style.color = '#e7efff';
       }
 
       el.style.display = 'flex';
       el.style.left = `${Math.round(sx)}px`;
       el.style.top = `${Math.round(sy)}px`;
       el.style.opacity = dist < 70 ? '1' : String(clamp(1 - (dist - 70) / 85, 0.45, 1).toFixed(2));
+    }
+
+    // Nearby Free-Guy glasses pills for live DQN walking citizens
+    if (this._citizenLabelEls.length) {
+      const near = [];
+      for (let i = 0; i < this.pedestrians.length; i++) {
+        const ped = this.pedestrians[i];
+        if (!ped.dqn) continue;
+        const dist = Math.hypot(ped.x - camPos.x, ped.y - camPos.y, ped.z - camPos.z);
+        if (dist <= CITIZEN_LABEL_MAX_DIST) near.push({ ped, dist });
+      }
+      near.sort((a, b) => a.dist - b.dist);
+      let shown = 0;
+      for (let i = 0; i < near.length && shown < this._citizenLabelEls.length; i++) {
+        const { ped, dist } = near[i];
+        _vProj.set(ped.x, ped.y + ped.height + 0.34, ped.z).project(camera);
+        if (_vProj.z < -1 || _vProj.z > 1) continue;
+        const sx = (_vProj.x * 0.5 + 0.5) * width;
+        const sy = (-_vProj.y * 0.5 + 0.5) * height;
+        if (sx < 60 || sx > width - 290 || sy < 50 || sy > height - 90) continue;
+        const slot = this._citizenLabelEls[shown++];
+        slot.nm.textContent = ped.dqn.name;
+        slot.act.textContent = ped.dqn.actionLabel;
+        slot.el.style.left = `${Math.round(sx)}px`;
+        slot.el.style.top = `${Math.round(sy)}px`;
+        slot.el.style.opacity = String(clamp(1 - (dist - 18) / 22, 0.45, 0.94).toFixed(2));
+        slot.el.style.display = 'flex';
+      }
+      for (let i = shown; i < this._citizenLabelEls.length; i++) {
+        this._citizenLabelEls[i].el.style.display = 'none';
+      }
     }
   }
 
