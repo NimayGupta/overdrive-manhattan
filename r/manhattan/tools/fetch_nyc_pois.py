@@ -14,7 +14,6 @@ import math
 import os
 import re
 import time
-import urllib.parse
 
 import requests
 
@@ -234,7 +233,7 @@ TYPE_STYLE = {
 def load_collider_push():
     """Optional slight push outside building AABBs so venue labels/awnings sit on sidewalks."""
     if not os.path.isfile(COLLIDERS_PATH):
-        return lambda x, z: (x, z)
+        return lambda x, z, r=2.6: (x, z)
     try:
         with open(COLLIDERS_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -243,9 +242,9 @@ def load_collider_push():
 
         def nudge_out(x: float, z: float, r: float = 2.6) -> tuple[float, float]:
             px, pz = x, z
-            gx = math.floor(px / cell_size)
-            gz = math.floor(pz / cell_size)
             for _ in range(2):
+                gx = math.floor(px / cell_size)
+                gz = math.floor(pz / cell_size)
                 for dz in (-1, 0, 1):
                     for dx in (-1, 0, 1):
                         for box in cells.get(f"{gx + dx}_{gz + dz}", ()):
@@ -277,7 +276,7 @@ def load_collider_push():
         return nudge_out
     except Exception as exc:
         print(f"  [warn] collider nudge unavailable: {exc}")
-        return lambda x, z: (x, z)
+        return lambda x, z, r=2.6: (x, z)
 
 
 def dedupe_spatial(venues: list[dict], min_dist: float = 24.0) -> list[dict]:

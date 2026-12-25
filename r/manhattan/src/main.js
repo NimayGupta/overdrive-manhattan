@@ -57,13 +57,24 @@ camera.position.set(18, 22, 55);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  new THREE.Vector2(Math.max(1, window.innerWidth >> 1), Math.max(1, window.innerHeight >> 1)),
   0.22, // crisp selective glow strength
   0.38, // radius
   0.96, // high threshold so daylight/roads never wash out
 );
+bloomPass.enabled = false;
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
+
+function renderScene() {
+  if (TIME_MODES[timeIdx] === 'day' || bloomPass.strength < 0.1) {
+    bloomPass.enabled = false;
+    renderer.render(scene, camera);
+  } else {
+    bloomPass.enabled = true;
+    composer.render();
+  }
+}
 
 // Shared singleton GLTFLoader with Draco + Meshopt
 const dracoLoader = new DRACOLoader();
@@ -105,16 +116,125 @@ let showVenueLabels = true;
 let inspectedCitizenId = null;
 const keys = new Set();
 let activeChatNpc = null;
+let chatPending = false;
 let chatterItems = [];
+let lastChatterSig = '';
 let nextGossipAt = 12;
 let hudAccum = 0;
 let fpsFrames = 0;
 let fpsTimer = 0;
 let currentFps = 0;
+let viewW = window.innerWidth;
+let viewH = window.innerHeight;
 let currentCamPos = new THREE.Vector3(18, 22, 55);
 let currentLookAt = new THREE.Vector3(0, 2, 0);
 let currentCamYaw = Math.PI;
 let elapsed = 0;
+
+// Reusable scratch vectors (avoid per-frame / per-shot allocations)
+const _wantPos = new THREE.Vector3();
+const _wantLook = new THREE.Vector3();
+const _fireOrigin = new THREE.Vector3();
+const _fireDir = new THREE.Vector3();
+
+// Cached DOM references (populated once at boot)
+const ui = {
+  minimapCanvas: null,
+  minimapCtx: null,
+  minimapLabel: null,
+  chatterBox: null,
+  toast: null,
+  prompt: null,
+  hitmarker: null,
+  comboBadge: null,
+  borough: null,
+  landmark: null,
+  coords: null,
+  speed: null,
+  unit: null,
+  car: null,
+  nitro: null,
+  fps: null,
+  ai: null,
+  stars: null,
+  cash: null,
+  mTitle: null,
+  mObj: null,
+  mReward: null,
+  mTime: null,
+  mDrones: null,
+  vLvl: null,
+  vFood: null,
+  vNrg: null,
+  vHp: null,
+  dqnEco: null,
+  dqnDay: null,
+  dqnName: null,
+  dqnJob: null,
+  dqnAction: null,
+  dqnDest: null,
+  dMoney: null,
+  dFood: null,
+  dEnergy: null,
+  dHealth: null,
+  dvMoney: null,
+  dvFood: null,
+  dvEnergy: null,
+  dvHealth: null,
+  dqnAllies: null,
+  qBars: {},
+  qCols: {},
+};
+
+function cacheHudRefs() {
+  ui.minimapCanvas = $('minimap');
+  ui.minimapCtx = ui.minimapCanvas ? ui.minimapCanvas.getContext('2d') : null;
+  ui.minimapLabel = $('minimap-label');
+  ui.chatterBox = $('chatter-box');
+  ui.toast = $('toast');
+  ui.prompt = $('prompt');
+  ui.hitmarker = $('hitmarker');
+  ui.comboBadge = $('combo-badge');
+  ui.borough = $('hud-borough');
+  ui.landmark = $('hud-landmark');
+  ui.coords = $('hud-coords');
+  ui.speed = $('hud-speed');
+  ui.unit = $('hud-unit');
+  ui.car = $('hud-car');
+  ui.nitro = $('bar-nitro');
+  ui.fps = $('hud-fps');
+  ui.ai = $('hud-ai');
+  ui.stars = $('hud-stars');
+  ui.cash = $('hud-cash');
+  ui.mTitle = $('m-title');
+  ui.mObj = $('m-obj');
+  ui.mReward = $('m-reward');
+  ui.mTime = $('m-time');
+  ui.mDrones = $('m-drones');
+  ui.vLvl = $('v-lvl');
+  ui.vFood = $('v-food');
+  ui.vNrg = $('v-nrg');
+  ui.vHp = $('v-hp');
+  ui.dqnEco = $('dqn-eco');
+  ui.dqnDay = $('dqn-day');
+  ui.dqnName = $('dqn-name');
+  ui.dqnJob = $('dqn-job');
+  ui.dqnAction = $('dqn-action');
+  ui.dqnDest = $('dqn-dest');
+  ui.dMoney = $('d-money');
+  ui.dFood = $('d-food');
+  ui.dEnergy = $('d-energy');
+  ui.dHealth = $('d-health');
+  ui.dvMoney = $('dv-money');
+  ui.dvFood = $('dv-food');
+  ui.dvEnergy = $('dv-energy');
+  ui.dvHealth = $('dv-health');
+  ui.dqnAllies = $('dqn-allies');
+  for (const act of ['rest', 'work', 'buy_food', 'ally']) {
+    ui.qBars[act] = $(`q-${act}`);
+    ui.qCols[act] = document.querySelector(`.q-col[data-act="${act}"]`);
+  }
+}
 
 function addChatter(npc, text, thought) {
   if (!text) return;
@@ -129,9 +249,12 @@ function addChatter(npc, text, thought) {
 }
 
 function renderChatter() {
-  const box = $('chatter-box');
+  const box = ui.chatterBox || $('chatter-box');
   if (!box) return;
   const live = chatterItems.filter((c) => elapsed < c.until);
+  const sig = live.map((c) => `${c.id}:${c.text}:${c.thought || ''}`).join('|');
+  if (sig === lastChatterSig) return;
+  lastChatterSig = sig;
   box.replaceChildren(...live.map((item) => {
     const div = document.createElement('div');
     div.className = 'chatter-item';
@@ -174,6 +297,7 @@ function cycleTimeOfDay() {
   vehicles?.setNightMode(m !== 'day');
   bloomPass.strength = m === 'night' ? 0.30 : m === 'dusk' ? 0.22 : 0.08;
   bloomPass.threshold = m === 'day' ? 1.15 : 0.95;
+  bloomPass.enabled = m !== 'day' && bloomPass.strength >= 0.1;
   const label = m[0].toUpperCase() + m.slice(1);
   if ($('btn-time')) $('btn-time').textContent = label;
   toast(`Lighting: ${label} in Manhattan`, 2.0);
@@ -193,9 +317,12 @@ const missionCallbacks = {
   onToast: (msg) => toast(msg, 3.0),
   onCheckpoint: () => { audio.play('checkpoint'); },
   onMissionComplete: (m) => {
-    const rw = typeof m?.reward === 'object' ? (m.reward?.cash ?? 0) : (m?.reward ?? 0);
+    const rw = typeof m?.cash === 'number' ? m.cash : (typeof m?.reward === 'object' ? (m.reward?.cash ?? 0) : (m?.reward ?? 0));
     audio.play('mission_complete');
-    toast(`COMPLETE: ${m.title} (+$${rw})!`, 3.6);
+    // missions.js emits the completion toast immediately via onToast; only fallback-toast if missing title/cash summary
+    if (!m || typeof m.cash !== 'number') {
+      toast(`COMPLETE: ${m?.title || 'Mission'} (+$${rw})!`, 3.6);
+    }
   },
   onExplosion: (u) => {
     hitstopTimer = 0.045;
@@ -206,9 +333,78 @@ const missionCallbacks = {
     const dmg = Math.max(1, Number(typeof info === 'number' ? info : (info?.damage ?? info?.amount ?? 1)) || 1);
     audio.play('damage');
     if (gameplay) {
-      gameplay.stats.health = Math.max(1, gameplay.stats.health - dmg);
+      if (info && typeof info === 'object' && typeof info.hp === 'number') {
+        gameplay.stats.health = Math.max(1, info.hp);
+      } else {
+        gameplay.stats.health = Math.max(1, gameplay.stats.health - dmg);
+      }
       toast(`NYPD bump! (-${dmg} HP)`, 1.6);
     }
+  },
+  getActiveDronePos: (refPos) => {
+    if (!combat?.drones?.length) return null;
+    const rx = Number.isFinite(refPos?.x)
+      ? refPos.x
+      : ((inCar ? vehicles?.getPlayerCar()?.x : characters?.getPlayer()?.x) ?? 0);
+    const rz = Number.isFinite(refPos?.z)
+      ? refPos.z
+      : ((inCar ? vehicles?.getPlayerCar()?.z : characters?.getPlayer()?.z) ?? 0);
+    let best = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < combat.drones.length; i++) {
+      const d = combat.drones[i];
+      if (!d?.alive) continue;
+      const dx = d.x - rx;
+      const dz = d.z - rz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = d;
+      }
+    }
+    return best ? { x: best.x, y: best.y, z: best.z } : null;
+  },
+};
+
+function triggerNextMission() {
+  const nm = missions?.startNextMission(missionCallbacks);
+  if (nm) {
+    // missions.js already displays the mission toast via missionCallbacks.onToast
+    audio.play('mission_start');
+  }
+}
+
+const combatCallbacks = {
+  policeUnits: [],
+  onDroneDestroyed: () => {
+    hitstopTimer = 0.035;
+    missions?.notifyDroneDestroyed(missionCallbacks);
+  },
+  onCrime: (kind) => {
+    missions?.addHeat(kind === 'ko' ? 30 : 18, kind);
+  },
+  onPoliceHit: (unit, dmg) => {
+    missions?.damagePoliceUnit(unit, dmg, missionCallbacks);
+  },
+  onPoliceDisabled: (unit) => {
+    hitstopTimer = 0.045;
+    combat?.spawnBurst(unit.x, 1.5, unit.z, 0xff8c2a, 26, 15);
+  },
+};
+
+const gameplayCallbacks = {
+  onCoin: (info) => {
+    audio.play('coin');
+    if (info.leveledUp) {
+      audio.play('levelup');
+      toast(`+$${info.amount} Coin! LEVEL UP! Good Guy LV ${info.level}!`, 3.0);
+    } else {
+      toast(`+$${info.amount} Free-City Coin! (+${info.xp} XP)`, 2.0);
+    }
+  },
+  onWaypointReached: (wp) => {
+    audio.play('ally');
+    toast(`Arrived near ${wp.label}! Press [B] to interact.`, 2.6);
   },
 };
 
@@ -217,29 +413,15 @@ function fireCurrentWeapon() {
   audio.unlock();
   const car = vehicles.getPlayerCar();
   const pl = characters.getPlayer();
-  const origin = inCar
-    ? new THREE.Vector3(car.x, (car.y || 0.3) + 1.55, car.z)
-    : new THREE.Vector3(pl.x, (pl.y || 0.3) + 1.45, pl.z);
-  const aimDir = new THREE.Vector3();
-  camera.getWorldDirection(aimDir);
-  aimDir.normalize();
-  combat.fire(origin, aimDir, inCar, {
-    policeUnits: missions?.getPoliceUnits() || [],
-    onDroneDestroyed: () => {
-      hitstopTimer = 0.035;
-      missions?.notifyDroneDestroyed(missionCallbacks);
-    },
-    onCrime: (kind) => {
-      missions?.addHeat(kind === 'ko' ? 30 : 18, kind);
-    },
-    onPoliceHit: (unit, dmg) => {
-      missions?.damagePoliceUnit(unit, dmg, missionCallbacks);
-    },
-    onPoliceDisabled: (unit) => {
-      hitstopTimer = 0.045;
-      combat.spawnBurst(unit.x, 1.5, unit.z, 0xff8c2a, 26, 15);
-    },
-  });
+  if (inCar) {
+    _fireOrigin.set(car.x, (car.y || 0.3) + 1.55, car.z);
+  } else {
+    _fireOrigin.set(pl.x, (pl.y || 0.3) + 1.45, pl.z);
+  }
+  camera.getWorldDirection(_fireDir);
+  _fireDir.normalize();
+  combatCallbacks.policeUnits = missions?.getPoliceUnits() || [];
+  combat.fire(_fireOrigin, _fireDir, inCar, combatCallbacks);
 }
 
 function enterPlay() {
@@ -409,9 +591,9 @@ function closeChat() {
 }
 
 function drawMinimap(px, pz, pyaw) {
-  const mc = $('minimap');
-  if (!mc || !minimapImg || !world) return;
-  const ctx = mc.getContext('2d');
+  const mc = ui.minimapCanvas;
+  const ctx = ui.minimapCtx;
+  if (!mc || !ctx || !minimapImg || !world) return;
   const w = mc.width;
   const h = mc.height;
   const b = world.manifest.bounds;
@@ -483,6 +665,7 @@ function drawMinimap(px, pz, pyaw) {
 }
 
 function updateHUD(dt, carState, pState) {
+  if (mode === 'title') return;
   hudAccum += dt;
   if (hudAccum < 0.08) return;
   hudAccum = 0;
@@ -493,129 +676,129 @@ function updateHUD(dt, carState, pState) {
 
   const dist = getDistrictAt(fx, fz);
   const ll = worldToLatLon(fx, fz);
-  $('hud-borough').textContent = dist.borough;
-  $('hud-landmark').textContent = dist.name;
-  $('hud-coords').textContent = `${ll.lat.toFixed(4)}° N, ${Math.abs(ll.lon).toFixed(4)}° W`;
-  $('minimap-label').textContent = dist.name.toUpperCase();
+  if (ui.borough) ui.borough.textContent = dist.borough;
+  if (ui.landmark) ui.landmark.textContent = dist.name;
+  if (ui.coords) ui.coords.textContent = `${ll.lat.toFixed(4)}° N, ${Math.abs(ll.lon).toFixed(4)}° W`;
+  if (ui.minimapLabel) ui.minimapLabel.textContent = dist.name.toUpperCase();
 
-  $('hud-speed').textContent = inCar ? Math.round(Math.abs(carState.speed || 0) * 3.6) : Math.round((pState.speed || 0) * 3.6);
-  $('hud-unit').textContent = 'KM/H';
-  $('hud-car').textContent = inCar ? (carState.spec?.name || 'CAR') : 'ON FOOT';
-  $('bar-nitro').style.width = `${Math.round(carState.nitro ?? 100)}%`;
-  $('hud-fps').textContent = currentFps ? `${currentFps}` : '—';
-  $('hud-ai').textContent = qwen.model;
+  if (ui.speed) ui.speed.textContent = inCar ? Math.round(Math.abs(carState.speed || 0) * 3.6) : Math.round((pState.speed || 0) * 3.6);
+  if (ui.unit) ui.unit.textContent = 'KM/H';
+  if (ui.car) ui.car.textContent = inCar ? (carState.spec?.name || 'CAR') : 'ON FOOT';
+  if (ui.nitro) ui.nitro.style.width = `${Math.round(carState.nitro ?? 100)}%`;
+  if (ui.fps) ui.fps.textContent = currentFps ? `${currentFps}` : '—';
+  if (ui.ai) ui.ai.textContent = qwen.model;
   if (missions) {
     const wl = missions.wantedLevel || 0;
-    const starsEl = $('hud-stars');
-    if (starsEl) {
-      starsEl.textContent = '★'.repeat(wl) + '☆'.repeat(Math.max(0, 3 - wl));
-      starsEl.classList.toggle('hot', wl > 0);
+    if (ui.stars) {
+      ui.stars.textContent = '★'.repeat(wl) + '☆'.repeat(Math.max(0, 3 - wl));
+      ui.stars.classList.toggle('hot', wl > 0);
     }
     document.body.classList.toggle('wanted-pulse', wl > 0);
     audio.setSirenActive(wl > 0 && mode === 'play');
     const am = missions.getActiveMission();
     if (am) {
-      if ($('m-title')) $('m-title').textContent = am.title;
-      if ($('m-obj')) $('m-obj').textContent = am.objective;
+      if (ui.mTitle) ui.mTitle.textContent = am.title;
+      if (ui.mObj) ui.mObj.textContent = am.objective;
       const rw = typeof am.reward === 'object' ? (am.reward?.cash ?? 0) : (am.reward ?? 0);
-      if ($('m-reward')) $('m-reward').textContent = `+$${rw}`;
-      if ($('m-time')) $('m-time').textContent = am.timeLeft > 0 ? `${Math.ceil(am.timeLeft)}s LEFT` : 'NO LIMIT';
+      if (ui.mReward) ui.mReward.textContent = `+$${rw}`;
+      if (ui.mTime) ui.mTime.textContent = am.timeLeft > 0 ? `${Math.ceil(am.timeLeft)}s LEFT` : 'NO LIMIT';
     }
   }
   if (combat) {
     const cs = combat.getStats();
-    if ($('m-drones')) $('m-drones').textContent = `DRONES: ${cs.activeDrones} · KO: ${cs.kos}`;
-    const cb = $('combo-badge');
-    if (cb) {
+    if (ui.mDrones) ui.mDrones.textContent = `DRONES: ${cs.activeDrones} · KO: ${cs.kos}`;
+    if (ui.comboBadge) {
       if (cs.combo >= 2) {
-        cb.textContent = `COMBO x${cs.combo}!`;
-        cb.hidden = false;
+        ui.comboBadge.textContent = `COMBO x${cs.combo}!`;
+        ui.comboBadge.hidden = false;
       } else {
-        cb.hidden = true;
+        ui.comboBadge.hidden = true;
       }
     }
   }
   if (gameplay) {
     const st = gameplay.stats;
-    if ($('hud-cash')) $('hud-cash').textContent = `$${Math.round(st.cash).toLocaleString()}`;
-    if ($('v-lvl')) $('v-lvl').textContent = `LV ${st.level} (${st.xp}/${st.nextLevelXp})`;
-    if ($('v-food')) $('v-food').textContent = `F ${st.food.toFixed(0)}/${st.maxFood}`;
-    if ($('v-nrg')) $('v-nrg').textContent = `E ${Math.round(st.energy)}%`;
-    if ($('v-hp')) $('v-hp').textContent = `HP ${st.health.toFixed(0)}`;
+    if (ui.cash) ui.cash.textContent = `$${Math.round(st.cash).toLocaleString()}`;
+    if (ui.vLvl) ui.vLvl.textContent = `LV ${st.level} (${st.xp}/${st.nextLevelXp})`;
+    if (ui.vFood) ui.vFood.textContent = `F ${st.food.toFixed(0)}/${st.maxFood}`;
+    if (ui.vNrg) ui.vNrg.textContent = `E ${Math.round(st.energy)}%`;
+    if (ui.vHp) ui.vHp.textContent = `HP ${st.health.toFixed(0)}`;
   }
 
   // Update Free-Guy Citizen Inspector (Live DQN)
   if (characters) {
     const sum = characters.getDqnSummary();
-    if ($('dqn-eco')) {
-      $('dqn-eco').textContent = sum
+    if (ui.dqnEco) {
+      ui.dqnEco.textContent = sum
         ? `DQN · ${sum.alive}/${sum.totalAgents} · T:${sum.totalTrades} · A:${sum.totalAllies}`
         : 'DQN Offline (run .cmd)';
     }
-    if ($('dqn-day')) {
-      $('dqn-day').textContent = sum ? `DAY ${sum.day} · STK ${sum.foodStock}` : 'SIM';
+    if (ui.dqnDay) {
+      ui.dqnDay.textContent = sum ? `DAY ${sum.day} · STK ${sum.foodStock}` : 'SIM';
     }
     const nearCit = characters.getNearestCitizen(fx, fz, 55) || characters.getNPCs()[0];
     if (nearCit) {
       inspectedCitizenId = nearCit.dqn?.id || nearCit.id || null;
       const d = nearCit.dqn;
-      $('dqn-name').textContent = d?.name || nearCit.name || 'Citizen';
-      $('dqn-job').textContent = d?.job || nearCit.role || 'Resident';
-      $('dqn-action').textContent = d?.actionLabel || (nearCit.mood || 'IDLE').toUpperCase();
-      $('dqn-dest').textContent = d?.statusText || 'Strolling Manhattan';
+      if (ui.dqnName) ui.dqnName.textContent = d?.name || nearCit.name || 'Citizen';
+      if (ui.dqnJob) ui.dqnJob.textContent = d?.job || nearCit.role || 'Resident';
+      if (ui.dqnAction) ui.dqnAction.textContent = d?.actionLabel || (nearCit.mood || 'IDLE').toUpperCase();
+      if (ui.dqnDest) ui.dqnDest.textContent = d?.statusText || 'Strolling Manhattan';
       const money = d?.money ?? 25;
       const food = d?.food ?? 5;
       const energy = d?.energy ?? 75;
       const health = d?.health ?? 9;
-      $('d-money').style.width = `${Math.min(100, (money / 80) * 100)}%`;
-      $('d-food').style.width = `${Math.min(100, (food / 12) * 100)}%`;
-      $('d-energy').style.width = `${Math.min(100, energy)}%`;
-      $('d-health').style.width = `${Math.min(100, (health / 10) * 100)}%`;
-      $('dv-money').textContent = `$${Math.round(money)}`;
-      $('dv-food').textContent = `${food.toFixed(0)}`;
-      $('dv-energy').textContent = `${Math.round(energy)}%`;
-      $('dv-health').textContent = `${health.toFixed(0)}`;
+      if (ui.dMoney) ui.dMoney.style.width = `${Math.min(100, (money / 80) * 100)}%`;
+      if (ui.dFood) ui.dFood.style.width = `${Math.min(100, (food / 12) * 100)}%`;
+      if (ui.dEnergy) ui.dEnergy.style.width = `${Math.min(100, energy)}%`;
+      if (ui.dHealth) ui.dHealth.style.width = `${Math.min(100, (health / 10) * 100)}%`;
+      if (ui.dvMoney) ui.dvMoney.textContent = `$${Math.round(money)}`;
+      if (ui.dvFood) ui.dvFood.textContent = `${food.toFixed(0)}`;
+      if (ui.dvEnergy) ui.dvEnergy.textContent = `${Math.round(energy)}%`;
+      if (ui.dvHealth) ui.dvHealth.textContent = `${health.toFixed(0)}`;
       const qv = d?.qValues || { rest: 0, work: 0, buy_food: 0, ally: 0 };
-      const vals = Object.values(qv);
-      const qMin = Math.min(...vals);
-      const qSpan = Math.max(1, Math.max(...vals) - qMin);
+      const qMin = Math.min(qv.rest, qv.work, qv.buy_food, qv.ally);
+      const qMax = Math.max(qv.rest, qv.work, qv.buy_food, qv.ally);
+      const qSpan = Math.max(1, qMax - qMin);
       for (const act of ['rest', 'work', 'buy_food', 'ally']) {
-        const bar = $(`q-${act}`);
-        const col = document.querySelector(`.q-col[data-act="${act}"]`);
+        const bar = ui.qBars[act];
+        const col = ui.qCols[act];
         if (bar) bar.style.height = `${Math.max(12, Math.round(((qv[act] - qMin) / qSpan) * 100))}%`;
         if (col) col.classList.toggle('win', d?.action === act);
       }
       const al = d?.allies?.length ? d.allies.join(', ') : 'none yet';
-      $('dqn-allies').textContent = `Allies: ${al}`;
+      if (ui.dqnAllies) ui.dqnAllies.textContent = `Allies: ${al}`;
     }
   }
 
   // Contextual prompt
-  const promptEl = $('prompt');
-  if (mode === 'play' && characters) {
-    const nearNpc = characters.getNearestNPC(fx, fz, 18);
-    const nearVenue = gameplay?.getNearbyVenuePrompt(fx, fz, 26);
-    const hints = [];
-    if (nearVenue) hints.push(`<kbd>${nearVenue.key}</kbd> ${nearVenue.label}${nearVenue.cost > 0 ? ` ($${nearVenue.cost})` : ''}`);
-    if (nearNpc) hints.push(`<kbd>T</kbd> Talk to ${nearNpc.name}`);
-    if (!inCar) {
-      const dCar = Math.hypot(carState.x - pState.x, carState.z - pState.z);
-      if (dCar < 8.5) hints.push(`<kbd>E</kbd> Enter ${carState.spec?.name || 'Car'}`);
-    } else if ((Math.abs(carState.speed || 0)) < 12) {
-      hints.push('<kbd>E</kbd> Step Out');
-    }
-    if (hints.length) {
-      promptEl.innerHTML = hints.join(' &nbsp;·&nbsp; ');
-      promptEl.hidden = false;
+  const promptEl = ui.prompt;
+  if (promptEl) {
+    if (mode === 'play' && characters) {
+      const nearNpc = characters.getNearestNPC(fx, fz, 18);
+      const nearVenue = gameplay?.getNearbyVenuePrompt(fx, fz, 26);
+      const hints = [];
+      if (nearVenue) hints.push(`<kbd>${nearVenue.key}</kbd> ${nearVenue.label}${nearVenue.cost > 0 ? ` ($${nearVenue.cost})` : ''}`);
+      if (nearNpc) hints.push(`<kbd>T</kbd> Talk to ${nearNpc.name}`);
+      if (!inCar) {
+        const dCar = Math.hypot(carState.x - pState.x, carState.z - pState.z);
+        if (dCar < 8.5) hints.push(`<kbd>E</kbd> Enter ${carState.spec?.name || 'Car'}`);
+      } else if ((Math.abs(carState.speed || 0)) < 12) {
+        hints.push('<kbd>E</kbd> Step Out');
+      }
+      if (hints.length) {
+        promptEl.innerHTML = hints.join(' &nbsp;·&nbsp; ');
+        promptEl.hidden = false;
+      } else {
+        promptEl.hidden = true;
+      }
     } else {
       promptEl.hidden = true;
     }
-  } else {
-    promptEl.hidden = true;
   }
 
   if (toastUntil && performance.now() > toastUntil) {
-    $('toast')?.classList.remove('show');
+    ui.toast?.classList.remove('show');
     toastUntil = 0;
   }
   drawMinimap(fx, fz, fyaw);
@@ -637,16 +820,15 @@ function updateCamera(dt, carState, pState) {
   if (mode === 'chat' && activeChatNpc) {
     const dirX = Math.sin(activeChatNpc.yaw || 0);
     const dirZ = Math.cos(activeChatNpc.yaw || 0);
-    const wantP = new THREE.Vector3(activeChatNpc.x + dirX * 4.2 + dirZ * 1.1, 2.25, activeChatNpc.z + dirZ * 4.2 - dirX * 1.1);
-    const wantL = new THREE.Vector3(activeChatNpc.x, 1.55, activeChatNpc.z);
-    currentCamPos.lerp(wantP, Math.min(1, dt * 5));
-    currentLookAt.lerp(wantL, Math.min(1, dt * 5));
+    _wantPos.set(activeChatNpc.x + dirX * 4.2 + dirZ * 1.1, 2.25, activeChatNpc.z + dirZ * 4.2 - dirX * 1.1);
+    _wantLook.set(activeChatNpc.x, 1.55, activeChatNpc.z);
+    currentCamPos.lerp(_wantPos, Math.min(1, dt * 5));
+    currentLookAt.lerp(_wantLook, Math.min(1, dt * 5));
     camera.position.copy(currentCamPos);
     camera.lookAt(currentLookAt);
     return;
   }
 
-  const baseYaw = (inCar ? carState.yaw : currentCamYaw) + camYawOffset;
   let dist = (inCar ? 9.5 : 5.2) * camZoom;
   let height = (inCar ? 3.3 : 2.1) + camPitch * 6.5;
   let lookY = inCar ? 2.65 : 2.05;
@@ -701,18 +883,18 @@ function updateCamera(dt, carState, pState) {
       }
     }
   }
-  const wantPos = new THREE.Vector3(safeX, safeY, safeZ);
+  _wantPos.set(safeX, safeY, safeZ);
   const lookAheadX = inCar ? Math.sin(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08)) : 0;
   const lookAheadZ = inCar ? Math.cos(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08)) : 0;
-  const wantLook = new THREE.Vector3(
+  _wantLook.set(
     targetObj.x + lookAheadX,
     lookY,
     targetObj.z + lookAheadZ,
   );
 
   const k = Math.min(1, dt * (camMode === 2 ? 4.0 : (inCar ? 9.5 : 10.5)));
-  currentCamPos.lerp(wantPos, k);
-  currentLookAt.lerp(wantLook, k);
+  currentCamPos.lerp(_wantPos, k);
+  currentLookAt.lerp(_wantLook, k);
   const shake = combat ? combat.consumeShake() : 0;
   if (shake > 0.005) {
     camera.position.set(
@@ -724,11 +906,11 @@ function updateCamera(dt, carState, pState) {
     camera.position.copy(currentCamPos);
   }
   camera.lookAt(currentLookAt);
-  if ($('hitmarker') && combat) {
-    $('hitmarker').style.opacity = String(combat.getHitmarker());
+  if (ui.hitmarker && combat) {
+    ui.hitmarker.style.opacity = String(combat.getHitmarker());
   }
-  // Keep currentCamYaw strictly matched to live camera -> target forward vector!
-  currentCamYaw = Math.atan2(targetObj.x - camera.position.x, targetObj.z - camera.position.z);
+  // Keep currentCamYaw strictly matched to unshaken camera -> target forward vector!
+  currentCamYaw = Math.atan2(targetObj.x - currentCamPos.x, targetObj.z - currentCamPos.z);
 }
 
 async function runGossipTick(carState, pState) {
@@ -749,17 +931,21 @@ async function runGossipTick(carState, pState) {
 
 // --- Wire Events ---
 window.addEventListener('resize', () => {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  camera.aspect = w / h;
+  viewW = window.innerWidth;
+  viewH = window.innerHeight;
+  camera.aspect = viewW / viewH;
   camera.updateProjectionMatrix();
-  renderer.setSize(w, h);
-  composer.setSize(w, h);
-  bloomPass.setSize(w, h);
+  renderer.setSize(viewW, viewH);
+  composer.setSize(viewW, viewH);
+  bloomPass.setSize(Math.max(1, viewW >> 1), Math.max(1, viewH >> 1));
 });
 
 window.addEventListener('keydown', (e) => {
   audio.unlock();
+  if (mode === 'chat') {
+    if (e.code === 'Escape') closeChat();
+    return;
+  }
   if (document.activeElement?.id === 'chat-input') {
     if (e.code === 'Escape') closeChat();
     return;
@@ -842,12 +1028,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'Digit3') {
     selectWeapon(2);
   } else if (e.code === 'KeyJ') {
-    const nm = missions?.startNextMission(missionCallbacks);
-    if (nm) {
-      const rw = typeof nm.reward === 'object' ? (nm.reward?.cash ?? 0) : (nm.reward ?? 0);
-      audio.play('mission_start');
-      toast(`Mission: ${nm.title} (+$${rw})`, 2.8);
-    }
+    triggerNextMission();
   } else if (e.code === 'KeyH') {
     audio.unlock();
     audio.play('horn');
@@ -927,19 +1108,16 @@ document.querySelectorAll('#cat-row .chip').forEach((btn) => {
     renderPlacesList();
   });
 });
-$('btn-mission')?.addEventListener('click', () => {
-  const nm = missions?.startNextMission(missionCallbacks);
-  if (nm) {
-    const rw = typeof nm.reward === 'object' ? (nm.reward?.cash ?? 0) : (nm.reward ?? 0);
-    audio.play('mission_start');
-    toast(`Mission: ${nm.title} (+$${rw})`, 2.8);
-  }
-});
+$('btn-mission')?.addEventListener('click', triggerNextMission);
 document.querySelectorAll('#weapon-bar .w-chip').forEach((btn) => {
   btn.addEventListener('click', () => selectWeapon(Number(btn.dataset.w) || 0));
 });
 $('btn-car')?.addEventListener('click', () => { vehicles?.cyclePlayerCar(); toast(`Switched to ${vehicles?.getPlayerCar()?.spec?.name}`, 2.0); });
-$('btn-cam')?.addEventListener('click', () => { camMode = (camMode + 1) % 3; });
+$('btn-cam')?.addEventListener('click', () => {
+  camMode = (camMode + 1) % 3;
+  camYawOffset = 0;
+  toast(['Chase Camera', 'Wide Chase', 'Manhattan Helicopter'][camMode], 1.8);
+});
 $('btn-chat-close')?.addEventListener('click', closeChat);
 
 async function sendCitizenAction(action, cost = 0) {
@@ -977,10 +1155,11 @@ $('btn-ally')?.addEventListener('click', () => { void sendCitizenAction('befrien
 
 $('chat-form')?.addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!activeChatNpc) return;
+  if (!activeChatNpc || chatPending) return;
   const inp = $('chat-input');
   const msg = inp.value.trim();
   if (!msg) return;
+  chatPending = true;
   inp.value = '';
   const log = $('chat-log');
   const um = document.createElement('div');
@@ -989,21 +1168,25 @@ $('chat-form')?.addEventListener('submit', async (e) => {
   log.append(um);
   log.scrollTop = log.scrollHeight;
   const npc = activeChatNpc;
-  const car = vehicles.getPlayerCar();
-  const dist = getDistrictAt(car.x, car.z);
+  const focusObj = inCar ? vehicles.getPlayerCar() : characters.getPlayer();
+  const dist = getDistrictAt(focusObj.x, focusObj.z);
   try {
     const res = await qwen.chat(npc, msg, `${dist.name}, Manhattan`, npc.dqn || null);
-    const nm = document.createElement('div');
-    nm.className = 'chat-msg npc';
-    nm.textContent = res.reply;
-    log.append(nm);
-    log.scrollTop = log.scrollHeight;
-    $('chat-mood').textContent = res.mood;
-    $('chat-thought').textContent = res.thought ? `“${res.thought}”` : '';
+    if (activeChatNpc === npc) {
+      const nm = document.createElement('div');
+      nm.className = 'chat-msg npc';
+      nm.textContent = res.reply;
+      log.append(nm);
+      log.scrollTop = log.scrollHeight;
+      $('chat-mood').textContent = res.mood;
+      $('chat-thought').textContent = res.thought ? `“${res.thought}”` : '';
+    }
     addChatter(npc, res.reply, res.thought);
     characters.setNPCBubble(npc.id, res.reply, res.mood);
   } catch {
     toast('Chat request failed — check Qwen 4B server.', 3.0);
+  } finally {
+    chatPending = false;
   }
 });
 
@@ -1025,6 +1208,7 @@ async function boot() {
     vehicles.setNightMode(false);
     bloomPass.strength = 0.08;
     bloomPass.threshold = 1.15;
+    bloomPass.enabled = false;
 
     // Spawn player in Times Square right on Broadway / 7th Ave!
     const ts = latLonToWorld(LANDMARKS.timesSquare.lat, LANDMARKS.timesSquare.lon);
@@ -1045,6 +1229,7 @@ async function boot() {
     setInterval(() => { qwen.checkHealth(); }, 10000);
 
     setProgress(100, 'Manhattan ready!');
+    cacheHudRefs();
     $('loading-overlay').hidden = true;
     $('title-overlay').hidden = false;
     document.body.classList.remove('loading-mode');
@@ -1052,20 +1237,24 @@ async function boot() {
     mode = 'title';
 
     let last = performance.now();
+    const idleInput = { forward: false, back: false, left: false, right: false, handbrake: false, nitro: false, keys: new Set() };
+    const playInput = { forward: false, back: false, left: false, right: false, handbrake: false, nitro: false, keys };
+    const focusP = { x: 0, y: 0, z: 0 };
+    const focusXZ = { x: 0, z: 0 };
+
     function frame(now) {
       requestAnimationFrame(frame);
       const rawDt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
-      if (hitstopTimer > 0) {
+      const inHitstop = hitstopTimer > 0;
+      if (inHitstop) {
         hitstopTimer = Math.max(0, hitstopTimer - rawDt);
-        composer.render();
-        return;
       }
-      const dt = rawDt;
-      elapsed += dt;
+      const simDt = inHitstop ? 0 : rawDt;
+      elapsed += simDt;
 
       fpsFrames++;
-      fpsTimer += dt;
+      fpsTimer += rawDt;
       if (fpsTimer >= 0.5) {
         currentFps = Math.round(fpsFrames / fpsTimer);
         fpsFrames = 0;
@@ -1073,65 +1262,55 @@ async function boot() {
       }
 
       try {
-        const input = mode === 'play' ? {
-          forward: keys.has('KeyW') || keys.has('ArrowUp'),
-          back: keys.has('KeyS') || keys.has('ArrowDown'),
-          left: keys.has('KeyA') || keys.has('ArrowLeft'),
-          right: keys.has('KeyD') || keys.has('ArrowRight'),
-          handbrake: keys.has('Space'),
-          nitro: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-          keys,
-        } : { forward: false, back: false, left: false, right: false, handbrake: false, nitro: false, keys: new Set() };
+        let input = idleInput;
+        if (mode === 'play') {
+          playInput.forward = keys.has('KeyW') || keys.has('ArrowUp');
+          playInput.back = keys.has('KeyS') || keys.has('ArrowDown');
+          playInput.left = keys.has('KeyA') || keys.has('ArrowLeft');
+          playInput.right = keys.has('KeyD') || keys.has('ArrowRight');
+          playInput.handbrake = keys.has('Space');
+          playInput.nitro = keys.has('ShiftLeft') || keys.has('ShiftRight');
+          input = playInput;
+        }
 
         const carState = vehicles.getPlayerCar();
         const pState = characters.getPlayer();
         const fx = inCar ? carState.x : pState.x;
         const fz = inCar ? carState.z : pState.z;
+        focusXZ.x = fx;
+        focusXZ.z = fz;
 
-        vehicles.update(dt, elapsed, input, mode === 'play' && inCar, { x: fx, z: fz });
+        if (!inHitstop) {
+          vehicles.update(simDt, elapsed, input, mode === 'play' && inCar, focusXZ);
+        }
         const curCar = vehicles.getPlayerCar();
-        characters.update(dt, elapsed, inCar, input, currentCamYaw, { x: fx, z: fz });
+        if (!inHitstop) {
+          characters.update(simDt, elapsed, inCar, input, currentCamYaw, focusXZ);
+        }
         const curPl = characters.getPlayer();
 
-        world.update(dt, inCar ? curCar.x : curPl.x, inCar ? curCar.z : curPl.z);
-        gameplay?.update(dt, elapsed, inCar ? curCar.x : curPl.x, inCar ? curCar.z : curPl.z, {
-          onCoin: (info) => {
-            audio.play('coin');
-            if (info.leveledUp) {
-              audio.play('levelup');
-              toast(`+$${info.amount} Coin! LEVEL UP! Good Guy LV ${info.level}!`, 3.0);
-            } else {
-              toast(`+$${info.amount} Free-City Coin! (+${info.xp} XP)`, 2.0);
-            }
-          },
-          onWaypointReached: (wp) => {
-            audio.play('ally');
-            toast(`Arrived near ${wp.label}! Press [B] to interact.`, 2.6);
-          },
-        });
-        const focusP = { x: inCar ? curCar.x : curPl.x, y: inCar ? curCar.y : curPl.y, z: inCar ? curCar.z : curPl.z };
-        combat?.update(dt, elapsed, focusP, {
-          policeUnits: missions?.getPoliceUnits() || [],
-          onDroneDestroyed: () => {
-            hitstopTimer = 0.035;
-            missions?.notifyDroneDestroyed(missionCallbacks);
-          },
-          onCrime: (kind) => missions?.addHeat(kind === 'ko' ? 30 : 18, kind),
-          onPoliceHit: (unit, dmg) => missions?.damagePoliceUnit(unit, dmg, missionCallbacks),
-          onPoliceDisabled: (unit) => {
-            hitstopTimer = 0.045;
-            combat.spawnBurst(unit.x, 1.5, unit.z, 0xff8c2a, 26, 15);
-          },
-        });
-        missions?.update(dt, elapsed, focusP, inCar, missionCallbacks);
-        updateCamera(dt, curCar, curPl);
-        combat?.updateOverlay(camera, window.innerWidth, window.innerHeight);
-        characters.updateLabels(camera, window.innerWidth, window.innerHeight);
-        world.updateVenueLabels?.(camera, window.innerWidth, window.innerHeight, showVenueLabels && mode === 'play', !!gameplay?.stats.glassesMode, activeDirCat !== 'all' ? activeDirCat : null);
-        updateHUD(dt, curCar, curPl);
+        const cx = inCar ? curCar.x : curPl.x;
+        const cy = inCar ? curCar.y : curPl.y;
+        const cz = inCar ? curCar.z : curPl.z;
+        focusP.x = cx;
+        focusP.y = cy;
+        focusP.z = cz;
+
+        if (!inHitstop) {
+          world.update(simDt, cx, cz);
+          gameplay?.update(simDt, elapsed, cx, cz, gameplayCallbacks);
+          combatCallbacks.policeUnits = missions?.getPoliceUnits() || [];
+          combat?.update(simDt, elapsed, focusP, combatCallbacks);
+          missions?.update(simDt, elapsed, focusP, inCar, missionCallbacks);
+        }
+        updateCamera(rawDt, curCar, curPl);
+        combat?.updateOverlay(camera, viewW, viewH);
+        characters.updateLabels(camera, viewW, viewH);
+        world.updateVenueLabels?.(camera, viewW, viewH, showVenueLabels && mode === 'play', !!gameplay?.stats.glassesMode, activeDirCat !== 'all' ? activeDirCat : null);
+        updateHUD(rawDt, curCar, curPl);
         void runGossipTick(curCar, curPl);
 
-        composer.render();
+        renderScene();
       } catch (err) {
         console.error('Manhattan frame error:', err);
       }

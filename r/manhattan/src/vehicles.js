@@ -12,10 +12,11 @@ import { VEHICLE_CATALOG } from './config.js';
 
 const TRAFFIC_TOTAL = 60;
 const TRAFFIC_CELL_SIZE = 400;
+const TRAFFIC_GRID_CELL = 20;
 const TRAFFIC_MAX_DIST = 950;
+const TRAFFIC_MAX_DIST_SQ = TRAFFIC_MAX_DIST * TRAFFIC_MAX_DIST;
 const TRAFFIC_RECYCLE_MIN = 120;
 const TRAFFIC_RECYCLE_MAX = 650;
-const PLAYER_COLLISION_RADIUS = 1.45;
 const DEFAULT_ROAD_Y = 0.30;
 
 const MODEL_FALLBACKS = {
@@ -202,7 +203,14 @@ export class VehicleSystem {
     this.laneBuckets = new Map();
 
     this.nightMode = false;
-    this.nightBlend = 0;
+    this._spawnToken = 0;
+    this._trafficGrid = new Map();
+    this._trafficGridBuckets = [];
+    this._trafficGridBucketCount = 0;
+    this._sampleOut = { x: 0, z: 0, yaw: 0, fx: 0, fz: 0 };
+    this._inputOut = { throttle: 0, steer: 0, handbrake: false, nitro: false };
+    this._parkedInput = { throttle: 0, steer: 0, handbrake: true, nitro: false };
+    this._updateOut = { speedKmh: 0, nitro: 0, carName: '', heading: 0, pos: { x: 0, y: 0, z: 0 } };
     this._tmpBox = new THREE.Box3();
     this._tmpVecA = new THREE.Vector3();
     this._tmpVecB = new THREE.Vector3();
@@ -227,18 +235,6 @@ export class VehicleSystem {
     const genericShadowMat = new THREE.MeshBasicMaterial({
       map: genericShadowTex,
       transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -5,
-      polygonOffsetUnits: -5,
-    });
-    const ferrariAoTex = new THREE.TextureLoader().load('./assets/vehicles/ferrari_ao.png');
-    const ferrariShadowMat = new THREE.MeshBasicMaterial({
-      color: 0x000000,
-      map: ferrariAoTex,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.MultiplyBlending,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -5,
@@ -323,7 +319,6 @@ export class VehicleSystem {
       taxiSignMat,
       carShadowGeo,
       genericShadowMat,
-      ferrariShadowMat,
       darkGlassMat,
       tireFallbackMat,
     };
@@ -487,42 +482,44 @@ export class VehicleSystem {
     return res;
   }
 
-  _buildFallbackCarMesh(targetLen, bodyColor, isPolice = false, isTaxi = false) {
+  _buildFallbackCarMesh(targetLen, bodyColor, isPolice = false, isTaxi = false, ownedGeos = null, ownedMats = null) {
     const a = this.sharedAssets;
     const grp = new THREE.Group();
+    const trackGeo = (g) => { if (ownedGeos) ownedGeos.push(g); return g; };
+    const trackMat = (m) => { if (ownedMats) ownedMats.push(m); return m; };
     const bodyW = Math.min(2.25, targetLen * 0.42);
     const bodyH = targetLen > 5.2 ? 1.5 : 0.68;
-    const bodyMat = new THREE.MeshStandardMaterial({
+    const bodyMat = trackMat(new THREE.MeshStandardMaterial({
       color: bodyColor,
       roughness: 0.32,
       metalness: 0.35,
-    });
+    }));
 
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(bodyW, bodyH, targetLen), bodyMat);
+    const chassis = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bodyW, bodyH, targetLen)), bodyMat);
     chassis.position.set(0, 0.36 + bodyH * 0.5, 0);
     grp.add(chassis);
 
     const cabinLen = targetLen > 5.2 ? targetLen * 0.42 : targetLen * 0.52;
     const cabinH = targetLen > 5.2 ? 0.68 : 0.58;
     const cabinMat = isPolice ? a.policeWhiteMat : bodyMat;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.86, cabinH, cabinLen), cabinMat);
+    const cabin = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(bodyW * 0.86, cabinH, cabinLen)), cabinMat);
     cabin.position.set(0, 0.36 + bodyH + cabinH * 0.5 - 0.04, targetLen > 5.2 ? targetLen * 0.2 : -0.15);
     grp.add(cabin);
 
     const glass = new THREE.Mesh(
-      new THREE.BoxGeometry(bodyW * 0.88, cabinH * 0.72, cabinLen * 0.82),
+      trackGeo(new THREE.BoxGeometry(bodyW * 0.88, cabinH * 0.72, cabinLen * 0.82)),
       a.darkGlassMat
     );
     glass.position.copy(cabin.position);
     grp.add(glass);
 
     if (isTaxi) {
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.2, 0.26), a.taxiSignMat);
+      const sign = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.2, 0.26)), a.taxiSignMat);
       sign.position.set(0, 0.36 + bodyH + cabinH + 0.07, -0.05);
       grp.add(sign);
     }
 
-    const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12);
+    const wheelGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 12));
     wheelGeo.rotateZ(Math.PI / 2);
     const wheelOffsets = [
       ['wheel-front-left', bodyW * 0.47, 0.36, targetLen * 0.31],
@@ -563,6 +560,8 @@ export class VehicleSystem {
     } = options;
 
     const a = this.sharedAssets;
+    const ownedGeos = [];
+    const ownedMats = [];
     const root = new THREE.Group();
     root.rotation.order = 'YXZ';
 
@@ -579,7 +578,7 @@ export class VehicleSystem {
       model = template.scene.clone(true);
       effectiveKey = getBaseKey(template.url || sourceUrl || '');
     } else {
-      model = this._buildFallbackCarMesh(targetLen, fallbackColor, isPolice, isTaxi);
+      model = this._buildFallbackCarMesh(targetLen, fallbackColor, isPolice, isTaxi, ownedGeos, ownedMats);
       effectiveKey = 'fallback';
     }
 
@@ -682,17 +681,20 @@ export class VehicleSystem {
             clearcoat: 1.0,
             clearcoatRoughness: 0.06,
           });
+          ownedMats.push(paint);
           node.material = paint;
         } else if (matName.includes('taillight')) {
           const tMat = mat.clone();
           tMat.emissive = new THREE.Color(0xff1424);
           tMat.emissiveIntensity = 0.6;
+          ownedMats.push(tMat);
           node.material = tMat;
           emissiveTails.push(tMat);
         } else if (matName.includes('projector')) {
           const hMat = mat.clone();
           hMat.emissive = new THREE.Color(0xfff5d0);
           hMat.emissiveIntensity = 0.3;
+          ownedMats.push(hMat);
           node.material = hMat;
           emissiveHeads.push(hMat);
         }
@@ -701,12 +703,14 @@ export class VehicleSystem {
           const hMat = mat.clone();
           hMat.emissive = new THREE.Color(0xfff8dc);
           hMat.emissiveIntensity = 0.7;
+          ownedMats.push(hMat);
           node.material = hMat;
           emissiveHeads.push(hMat);
         } else if (matName.includes('brakelight')) {
           const tMat = mat.clone();
           tMat.emissive = new THREE.Color(0xff1828);
           tMat.emissiveIntensity = 0.8;
+          ownedMats.push(tMat);
           node.material = tMat;
           emissiveTails.push(tMat);
         }
@@ -714,19 +718,29 @@ export class VehicleSystem {
         // Starter-Kit-Racing colormap.png has mismatched UVs for Car Kit -> assign crisp solid PBR paints!
         const isTire = wheelSet.has(node);
         if (isTire) {
-          node.material = new THREE.MeshStandardMaterial({ color: 0x1b1f28, roughness: 0.85, metalness: 0.12 });
+          const m = new THREE.MeshStandardMaterial({ color: 0x1b1f28, roughness: 0.85, metalness: 0.12 });
+          ownedMats.push(m);
+          node.material = m;
         } else if (policeFallbackClone) {
-          node.material = new THREE.MeshStandardMaterial({ color: 0x1d355e, roughness: 0.34, metalness: 0.35 });
+          const m = new THREE.MeshStandardMaterial({ color: 0x1d355e, roughness: 0.34, metalness: 0.35 });
+          ownedMats.push(m);
+          node.material = m;
         } else if (isTaxi || effectiveKey === 'kenney_taxi') {
           const nm = (node.name || '').toLowerCase();
           if (nm.includes('glass') || nm.includes('window')) {
-            node.material = new THREE.MeshStandardMaterial({ color: 0x1d2d44, roughness: 0.15, metalness: 0.8 });
+            const m = new THREE.MeshStandardMaterial({ color: 0x1d2d44, roughness: 0.15, metalness: 0.8 });
+            ownedMats.push(m);
+            node.material = m;
           } else {
-            node.material = new THREE.MeshStandardMaterial({ color: 0xf6be1f, roughness: 0.34, metalness: 0.22 });
+            const m = new THREE.MeshStandardMaterial({ color: 0xf6be1f, roughness: 0.34, metalness: 0.22 });
+            ownedMats.push(m);
+            node.material = m;
           }
         } else {
           const col = (tintHex !== null && tintHex !== 0xffffff) ? tintHex : fallbackColor;
-          node.material = new THREE.MeshStandardMaterial({ color: col, roughness: 0.38, metalness: 0.28 });
+          const m = new THREE.MeshStandardMaterial({ color: col, roughness: 0.38, metalness: 0.28 });
+          ownedMats.push(m);
+          node.material = m;
         }
       } else if (policeFallbackClone && !wheelSet.has(node)) {
         node.material = this._getTintedMaterial(mat, `nypd_${effectiveKey}`, 0x263f6d, {
@@ -788,17 +802,25 @@ export class VehicleSystem {
     // Add dual headlight lenses, ground beam decal, taillight lenses, optional nitro flames.
     const lightY = Math.min(0.76, Math.max(0.42, height * 0.42));
     const headX = halfW * 0.62;
-    const headL = new THREE.Mesh(a.headLensGeo, a.headLensMatDay);
-    headL.position.set(headX, lightY, halfL - 0.04);
-    const headR = new THREE.Mesh(a.headLensGeo, a.headLensMatDay);
-    headR.position.set(-headX, lightY, halfL - 0.04);
-    if (!isFerrari && !isConcept && !isRichModel) bodyPivot.add(headL, headR);
+    const headLenses = [];
+    if (!isFerrari && !isConcept && !isRichModel) {
+      const headL = new THREE.Mesh(a.headLensGeo, a.headLensMatDay);
+      headL.position.set(headX, lightY, halfL - 0.04);
+      const headR = new THREE.Mesh(a.headLensGeo, a.headLensMatDay);
+      headR.position.set(-headX, lightY, halfL - 0.04);
+      bodyPivot.add(headL, headR);
+      headLenses.push(headL, headR);
+    }
 
-    const tailL = new THREE.Mesh(a.tailLensGeo, a.tailLensMatIdle);
-    tailL.position.set(halfW * 0.58, lightY + 0.06, -halfL + 0.04);
-    const tailR = new THREE.Mesh(a.tailLensGeo, a.tailLensMatIdle);
-    tailR.position.set(-halfW * 0.58, lightY + 0.06, -halfL + 0.04);
-    if (!isRichModel && !isConcept) bodyPivot.add(tailL, tailR);
+    const tailLenses = [];
+    if (!isRichModel && !isConcept) {
+      const tailL = new THREE.Mesh(a.tailLensGeo, a.tailLensMatIdle);
+      tailL.position.set(halfW * 0.58, lightY + 0.06, -halfL + 0.04);
+      const tailR = new THREE.Mesh(a.tailLensGeo, a.tailLensMatIdle);
+      tailR.position.set(-halfW * 0.58, lightY + 0.06, -halfL + 0.04);
+      bodyPivot.add(tailL, tailR);
+      tailLenses.push(tailL, tailR);
+    }
 
     // Grounded contact shadow directly beneath EVERY vehicle!
     const shMesh = new THREE.Mesh(a.carShadowGeo, a.genericShadowMat);
@@ -831,43 +853,45 @@ export class VehicleSystem {
     // Authentic NYC Yellow Cab details: tinted cabin glass + glowing TAXI roof sign!
     if (effectiveKey === 'kenney_taxi' && !isPolice) {
       const glassMat = a.darkGlassMat;
-      const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(width * 0.68, height * 0.24, 0.08), glassMat);
+      const rearGeo = new THREE.BoxGeometry(width * 0.68, height * 0.24, 0.08);
+      const frontGeo = new THREE.BoxGeometry(width * 0.70, height * 0.24, 0.08);
+      const sideGeo = new THREE.BoxGeometry(width * 0.78, height * 0.20, length * 0.34);
+      const signGeo = new THREE.BoxGeometry(0.56, 0.18, 0.24);
+      const trimGeo = new THREE.BoxGeometry(width * 0.66, 0.16, 0.10);
+      ownedGeos.push(rearGeo, frontGeo, sideGeo, signGeo, trimGeo);
+      const rearGlass = new THREE.Mesh(rearGeo, glassMat);
       rearGlass.position.set(0, height * 0.68, -length * 0.22);
-      const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(width * 0.70, height * 0.24, 0.08), glassMat);
+      const frontGlass = new THREE.Mesh(frontGeo, glassMat);
       frontGlass.position.set(0, height * 0.68, length * 0.18);
-      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(width * 0.78, height * 0.20, length * 0.34), glassMat);
+      const sideGlass = new THREE.Mesh(sideGeo, glassMat);
       sideGlass.position.set(0, height * 0.68, -0.02);
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.18, 0.24), a.taxiSignMat);
+      const sign = new THREE.Mesh(signGeo, a.taxiSignMat);
       sign.position.set(0, height + 0.09, 0.04);
-      const blackTrim = new THREE.Mesh(new THREE.BoxGeometry(width * 0.66, 0.16, 0.10), a.policeBumperMat);
+      const blackTrim = new THREE.Mesh(trimGeo, a.policeBumperMat);
       blackTrim.position.set(0, 0.38, halfL + 0.02);
       bodyPivot.add(rearGlass, frontGlass, sideGlass, sign, blackTrim);
     }
 
-    // NYPD Cruiser white livery accents (for cloned Kenney fallback) + flashing red/blue lightbar.
+    // NYPD Cruiser white livery accents (for cloned Kenney fallback) + flashing red/blue lightbar (all police vehicles!).
     let policeBar = null;
-    if (isPolice && !isRichModel) {
-      if (policeFallbackClone) {
-        const roofCap = new THREE.Mesh(
-          new THREE.BoxGeometry(width * 0.72, 0.08, length * 0.40),
-          a.policeWhiteMat
-        );
+    if (isPolice && !effectiveKey.startsWith('mint_')) {
+      if (policeFallbackClone && !isRichModel) {
+        const roofGeo = new THREE.BoxGeometry(width * 0.72, 0.08, length * 0.40);
+        const doorGeo = new THREE.BoxGeometry(0.06, height * 0.24, length * 0.36);
+        const bumperGeo = new THREE.BoxGeometry(width * 0.46, 0.28, 0.14);
+        ownedGeos.push(roofGeo, doorGeo, bumperGeo);
+
+        const roofCap = new THREE.Mesh(roofGeo, a.policeWhiteMat);
         roofCap.position.set(0, height - 0.04, -0.05);
         bodyPivot.add(roofCap);
 
-        const doorL = new THREE.Mesh(
-          new THREE.BoxGeometry(0.06, height * 0.24, length * 0.36),
-          a.policeWhiteMat
-        );
+        const doorL = new THREE.Mesh(doorGeo, a.policeWhiteMat);
         doorL.position.set(halfW - 0.02, height * 0.40, 0.02);
         const doorR = doorL.clone();
         doorR.position.x = -halfW + 0.02;
         bodyPivot.add(doorL, doorR);
 
-        const bumper = new THREE.Mesh(
-          new THREE.BoxGeometry(width * 0.46, 0.28, 0.14),
-          a.policeBumperMat
-        );
+        const bumper = new THREE.Mesh(bumperGeo, a.policeBumperMat);
         bumper.position.set(0, 0.42, halfL + 0.05);
         bodyPivot.add(bumper);
       }
@@ -877,6 +901,7 @@ export class VehicleSystem {
       const base = new THREE.Mesh(a.lightbarBaseGeo, a.lightbarBaseMat);
       const redMat = new THREE.MeshBasicMaterial({ color: 0xff1e2d });
       const blueMat = new THREE.MeshBasicMaterial({ color: 0x1e88ff });
+      ownedMats.push(redMat, blueMat);
       const redPod = new THREE.Mesh(a.lightbarPodGeo, redMat);
       redPod.position.set(0.32, 0.05, 0);
       const bluePod = new THREE.Mesh(a.lightbarPodGeo, blueMat);
@@ -891,14 +916,32 @@ export class VehicleSystem {
       bodyPivot,
       wheels,
       dims,
-      headLenses: [headL, headR],
-      tailLenses: [tailL, tailR],
+      headLenses,
+      tailLenses,
       emissiveHeads,
       emissiveTails,
       beamMesh,
       nitroGroup,
       policeBar,
+      ownedGeos,
+      ownedMats,
     };
+  }
+
+  _disposeRig(rig) {
+    if (!rig) return;
+    if (rig.ownedGeos) {
+      for (let i = 0; i < rig.ownedGeos.length; i++) {
+        rig.ownedGeos[i]?.dispose?.();
+      }
+      rig.ownedGeos.length = 0;
+    }
+    if (rig.ownedMats) {
+      for (let i = 0; i < rig.ownedMats.length; i++) {
+        rig.ownedMats[i]?.dispose?.();
+      }
+      rig.ownedMats.length = 0;
+    }
   }
 
   _groundY(x, z) {
@@ -909,19 +952,34 @@ export class VehicleSystem {
     return DEFAULT_ROAD_Y;
   }
 
-  spawnPlayerCar(catalogIdx = 0, x = 0, z = 0, yaw = Math.PI) {
+  spawnPlayerCar(catalogIdx = 0, x = 0, z = 0, yaw = Math.PI, opts = {}) {
+    const token = ++this._spawnToken;
     const count = VEHICLE_CATALOG.length;
     const idx = ((catalogIdx % count) + count) % count;
     const spec = VEHICLE_CATALOG[idx];
     this.playerCatalogIdx = idx;
 
-    const prevNitro = this.player ? this.player.nitro : 100;
-    const px = Number.isFinite(x) ? x : (this.player?.x ?? 0);
-    const pz = Number.isFinite(z) ? z : (this.player?.z ?? 0);
-    const pyaw = Number.isFinite(yaw) ? yaw : (this.player?.yaw ?? Math.PI);
+    const prev = this.player;
+    const prevNitro = prev ? prev.nitro : 100;
+    const preserveVelocity = Boolean(opts && opts.preserveVelocity && prev);
+    let initVx = preserveVelocity ? prev.vx : 0;
+    let initVz = preserveVelocity ? prev.vz : 0;
+    const prevSpdMag = Math.hypot(initVx, initVz);
+    if (preserveVelocity && prevSpdMag > spec.maxSpeed && prevSpdMag > 0.001) {
+      const scale = spec.maxSpeed / prevSpdMag;
+      initVx *= scale;
+      initVz *= scale;
+    }
+    let px = Number.isFinite(x) ? x : (prev?.x ?? 0);
+    let pz = Number.isFinite(z) ? z : (prev?.z ?? 0);
+    const pyaw = Number.isFinite(yaw) ? yaw : (prev?.yaw ?? Math.PI);
+    const initSpeed = preserveVelocity ? (initVx * Math.sin(pyaw) + initVz * Math.cos(pyaw)) : 0;
 
-    if (this.player?.mesh) {
-      this.group.remove(this.player.mesh);
+    if (prev?.mesh) {
+      if (this.playerSpot && this.playerSpot.parent === prev.mesh) prev.mesh.remove(this.playerSpot);
+      if (this.playerSpotTarget && this.playerSpotTarget.parent === prev.mesh) prev.mesh.remove(this.playerSpotTarget);
+      this.group.remove(prev.mesh);
+      this._disposeRig(prev);
     }
 
     const template = this._resolvedTemplates?.get(spec.file) || null;
@@ -948,6 +1006,16 @@ export class VehicleSystem {
       sourceUrl: spec.file,
     });
 
+    // Resolve building overlap for the new vehicle's collision radius (important when swapping to the 10.5m bus).
+    if (typeof this.world?.resolveCircle === 'function') {
+      const colR = Math.min(2.6, Math.max(1.45, rig.dims.halfL * 0.56));
+      const res = this.world.resolveCircle(px, pz, colR);
+      if (res && Number.isFinite(res.x) && Number.isFinite(res.z)) {
+        px = res.x;
+        pz = res.z;
+      }
+    }
+
     // Attach 1 subtle real SpotLight on the player car (activated at dusk/night).
     if (!this.playerSpot) {
       this.playerSpot = new THREE.SpotLight(0xfff1cc, 0, 62, Math.PI / 5.2, 0.65, 2);
@@ -971,12 +1039,12 @@ export class VehicleSystem {
       y: py,
       z: pz,
       yaw: pyaw,
-      vx: 0,
-      vz: 0,
-      speed: 0,
-      steerAngle: 0,
-      steerInput: 0,
-      throttleInput: 0,
+      vx: initVx,
+      vz: initVz,
+      speed: initSpeed,
+      steerAngle: preserveVelocity ? (prev.steerAngle || 0) : 0,
+      steerInput: preserveVelocity ? (prev.steerInput || 0) : 0,
+      throttleInput: preserveVelocity ? (prev.throttleInput || 0) : 0,
       pitch: 0,
       roll: 0,
       nitro: prevNitro,
@@ -988,8 +1056,11 @@ export class VehicleSystem {
     // If catalog GLB hadn't finished loading before spawnPlayerCar was called, hot-swap once ready.
     if (!template && this.gltfLoader) {
       this._getTemplate(spec.file).then((loaded) => {
+        if (token !== this._spawnToken) return;
         if (loaded && this.player && this.player.spec.id === spec.id && !useTemplate) {
-          this.spawnPlayerCar(this.playerCatalogIdx, this.player.x, this.player.z, this.player.yaw);
+          this.spawnPlayerCar(this.playerCatalogIdx, this.player.x, this.player.z, this.player.yaw, {
+            preserveVelocity: true,
+          });
         }
       });
     }
@@ -1003,7 +1074,7 @@ export class VehicleSystem {
     const x = this.player?.x ?? 0;
     const z = this.player?.z ?? 0;
     const yaw = this.player?.yaw ?? Math.PI;
-    this.spawnPlayerCar(nextIdx, x, z, yaw);
+    this.spawnPlayerCar(nextIdx, x, z, yaw, { preserveVelocity: true });
     return this.player.spec;
   }
 
@@ -1073,10 +1144,14 @@ export class VehicleSystem {
     const a = this.sharedAssets;
     if (!a || !v) return;
     const hMat = isDark ? a.headLensMatNight : a.headLensMatDay;
-    for (let i = 0; i < v.headLenses.length; i++) v.headLenses[i].material = hMat;
+    if (v.headLenses && v.headLenses.length > 0) {
+      for (let i = 0; i < v.headLenses.length; i++) v.headLenses[i].material = hMat;
+    }
 
     const tMat = isPlayer && v.isBraking ? a.tailLensMatBrake : (isDark ? a.tailLensMatNight : a.tailLensMatIdle);
-    for (let i = 0; i < v.tailLenses.length; i++) v.tailLenses[i].material = tMat;
+    if (v.tailLenses && v.tailLenses.length > 0) {
+      for (let i = 0; i < v.tailLenses.length; i++) v.tailLenses[i].material = tMat;
+    }
 
     if (v.emissiveHeads) {
       for (let i = 0; i < v.emissiveHeads.length; i++) {
@@ -1097,6 +1172,7 @@ export class VehicleSystem {
   _initTrafficFleet() {
     for (const old of this.traffic) {
       this.group.remove(old.mesh);
+      this._disposeRig(old);
     }
     this.traffic = [];
 
@@ -1237,10 +1313,13 @@ export class VehicleSystem {
     const rx = -fz;
     const rz = fx;
 
-    const px = x0 + (x1 - x0) * t + rx * laneOffset;
-    const pz = z0 + (z1 - z0) * t + rz * laneOffset;
-    const yaw = Math.atan2(fx, fz);
-    return { x: px, z: pz, yaw, fx, fz };
+    const out = this._sampleOut;
+    out.x = x0 + (x1 - x0) * t + rx * laneOffset;
+    out.z = z0 + (z1 - z0) * t + rz * laneOffset;
+    out.yaw = Math.atan2(fx, fz);
+    out.fx = fx;
+    out.fz = fz;
+    return out;
   }
 
   _assignNearbyLane(car, refX, refZ, minDist, maxDist, allowRandomProgress = false) {
@@ -1278,10 +1357,13 @@ export class VehicleSystem {
 
       const s = this._sampleLane(cand, startDist, d, offset);
       let crowded = false;
+      const minClearSq = 9.5 * 9.5;
       for (let j = 0; j < this.traffic.length; j++) {
         const other = this.traffic[j];
         if (other === car || !other.active) continue;
-        if (Math.hypot(other.x - s.x, other.z - s.z) < 9.5) {
+        const odx = other.x - s.x;
+        const odz = other.z - s.z;
+        if (odx * odx + odz * odz < minClearSq) {
           crowded = true;
           break;
         }
@@ -1292,7 +1374,7 @@ export class VehicleSystem {
         dir = d;
         dist = startDist;
         laneOffset = offset;
-        pose = s;
+        pose = { x: s.x, z: s.z, yaw: s.yaw };
         break;
       }
     }
@@ -1339,13 +1421,15 @@ export class VehicleSystem {
     this._resolveTrafficPlayerCollisions(safeDt);
 
     const p = this.player;
-    return {
-      speedKmh: Math.round(Math.abs(p.speed) * 3.6),
-      nitro: Math.round(p.nitro),
-      carName: p.spec.name,
-      heading: p.yaw,
-      pos: { x: p.x, y: p.y, z: p.z },
-    };
+    const out = this._updateOut;
+    out.speedKmh = Math.round(Math.abs(p.speed) * 3.6);
+    out.nitro = Math.round(p.nitro);
+    out.carName = p.spec.name;
+    out.heading = p.yaw;
+    out.pos.x = p.x;
+    out.pos.y = p.y;
+    out.pos.z = p.z;
+    return out;
   }
 
   _readInput(input) {
@@ -1367,27 +1451,31 @@ export class VehicleSystem {
       steer = (left ? 1 : 0) - (right ? 1 : 0);
     }
 
-    const handbrake = Boolean(input.handbrake || input.drift || input.brake || input.space || input.Space);
-    const nitro = Boolean(input.nitro || input.boost || input.shift || input.ShiftLeft || input.ShiftRight);
-    return { throttle, steer, handbrake, nitro };
+    const out = this._inputOut;
+    out.throttle = throttle;
+    out.steer = steer;
+    out.handbrake = Boolean(input.handbrake || input.drift || input.brake || input.space || input.Space);
+    out.nitro = Boolean(input.nitro || input.boost || input.shift || input.ShiftLeft || input.ShiftRight);
+    return out;
   }
 
   _updatePlayerPhysics(dt, elapsed, rawInput, inCar) {
+    const safeDt = Math.min(Math.max(dt || 0.016, 0.001), 0.05);
     const p = this.player;
     const spec = p.spec;
     const a = this.sharedAssets;
 
     const { throttle, steer, handbrake, nitro } = inCar
       ? this._readInput(rawInput)
-      : { throttle: 0, steer: 0, handbrake: true, nitro: false };
+      : this._parkedInput;
 
     // Smooth steering & throttle inputs so keyboard driving feels fluid instead of binary snapping.
     const steerRate = Math.abs(steer) > Math.abs(p.steerInput || 0) ? 7.5 : 10.5;
-    p.steerInput = THREE.MathUtils.lerp(p.steerInput || 0, steer, 1 - Math.exp(-steerRate * dt));
+    p.steerInput = THREE.MathUtils.lerp(p.steerInput || 0, steer, 1 - Math.exp(-steerRate * safeDt));
     if (Math.abs(steer) < 0.01 && Math.abs(p.steerInput) < 0.008) p.steerInput = 0;
 
     const thrRate = Math.abs(throttle) > Math.abs(p.throttleInput || 0) ? 8.5 : 11.0;
-    p.throttleInput = THREE.MathUtils.lerp(p.throttleInput || 0, throttle, 1 - Math.exp(-thrRate * dt));
+    p.throttleInput = THREE.MathUtils.lerp(p.throttleInput || 0, throttle, 1 - Math.exp(-thrRate * safeDt));
     if (Math.abs(throttle) < 0.01 && Math.abs(p.throttleInput) < 0.01) p.throttleInput = 0;
 
     let fx = Math.sin(p.yaw);
@@ -1401,10 +1489,10 @@ export class VehicleSystem {
 
     const isBoosting = inCar && nitro && throttle > 0.05 && p.nitro > 2.0;
     if (isBoosting) {
-      p.nitro = Math.max(0, p.nitro - 27 * dt);
+      p.nitro = Math.max(0, p.nitro - 27 * safeDt);
     } else {
       const regen = p.isDrifting ? 18 : 9.5;
-      p.nitro = Math.min(100, p.nitro + regen * dt);
+      p.nitro = Math.min(100, p.nitro + regen * safeDt);
     }
     p.isBoosting = isBoosting;
 
@@ -1415,28 +1503,28 @@ export class VehicleSystem {
     let isBraking = false;
     if (throttle > 0) {
       if (fwdVel < -0.6) {
-        fwdVel += throttle * spec.accel * 2.6 * dt;
+        fwdVel += throttle * spec.accel * 2.6 * safeDt;
         isBraking = true;
       } else {
-        fwdVel += p.throttleInput * spec.accel * accelMul * dt;
+        fwdVel += p.throttleInput * spec.accel * accelMul * safeDt;
       }
     } else if (throttle < 0) {
       if (fwdVel > 0.6) {
-        fwdVel += throttle * spec.accel * 2.5 * dt;
+        fwdVel += throttle * spec.accel * 2.5 * safeDt;
         isBraking = true;
       } else {
-        fwdVel += p.throttleInput * spec.accel * 0.38 * dt;
+        fwdVel += p.throttleInput * spec.accel * 0.38 * safeDt;
         isBraking = true;
       }
     } else {
       const coastDrag = inCar ? 1.15 : 4.2;
-      fwdVel *= Math.exp(-coastDrag * dt);
+      fwdVel *= Math.exp(-coastDrag * safeDt);
     }
 
     if (handbrake) {
       isBraking = isBraking || Math.abs(fwdVel) > 0.8;
       const hbDrag = inCar ? (Math.abs(fwdVel) > 12 ? 1.85 : 3.6) : 5.4;
-      fwdVel *= Math.exp(-hbDrag * dt);
+      fwdVel *= Math.exp(-hbDrag * safeDt);
     }
     if (!inCar && Math.abs(fwdVel) < 0.12) {
       fwdVel = 0;
@@ -1458,7 +1546,7 @@ export class VehicleSystem {
     const driftTurnBoost = handbrake ? 1.45 : 1.0;
     const dirSign = fwdVel >= -0.15 ? 1 : -1;
     const yawRate = p.steerInput * 2.55 * speedFactor * highSpeedTaper * driftTurnBoost * dirSign;
-    p.yaw += yawRate * dt;
+    p.yaw += yawRate * safeDt;
 
     fx = Math.sin(p.yaw);
     fz = Math.cos(p.yaw);
@@ -1466,18 +1554,19 @@ export class VehicleSystem {
     rz = fx;
 
     const lateralGrip = handbrake ? spec.grip * 0.22 : (isBoosting ? spec.grip * 0.88 : spec.grip);
-    latVel *= Math.exp(-lateralGrip * dt);
+    latVel *= Math.exp(-lateralGrip * safeDt);
 
     p.vx = fx * fwdVel + rx * latVel;
     p.vz = fz * fwdVel + rz * latVel;
     p.isDrifting = inCar && ((handbrake && absSpd > 6.0) || Math.abs(latVel) > 4.2);
     p.isBraking = inCar && isBraking;
 
-    let nextX = p.x + p.vx * dt;
-    let nextZ = p.z + p.vz * dt;
+    let nextX = p.x + p.vx * safeDt;
+    let nextZ = p.z + p.vz * safeDt;
 
     if (typeof this.world?.resolveCircle === 'function') {
-      const res = this.world.resolveCircle(nextX, nextZ, PLAYER_COLLISION_RADIUS);
+      const colR = Math.min(2.6, Math.max(1.45, p.dims.halfL * 0.56));
+      const res = this.world.resolveCircle(nextX, nextZ, colR);
       if (res && Number.isFinite(res.x) && Number.isFinite(res.z)) {
         const dx = res.x - nextX;
         const dz = res.z - nextZ;
@@ -1510,14 +1599,14 @@ export class VehicleSystem {
     p.speed = fwdVel;
 
     // Gentle suspension pitch (accel/brake) and roll (cornering).
-    const accelInstant = (fwdVel - prevFwdVel) / dt;
+    const accelInstant = (fwdVel - prevFwdVel) / safeDt;
     const targetPitch = THREE.MathUtils.clamp(-accelInstant * 0.0014, -0.032, 0.04);
     const targetRoll = THREE.MathUtils.clamp(
       p.steerInput * THREE.MathUtils.clamp(absSpd / 18, 0, 1) * (handbrake ? 0.072 : 0.046),
       -0.075,
       0.075
     );
-    const damp = 1 - Math.exp(-9 * dt);
+    const damp = 1 - Math.exp(-9 * safeDt);
     p.pitch = THREE.MathUtils.lerp(p.pitch, targetPitch, damp);
     p.roll = THREE.MathUtils.lerp(p.roll, targetRoll, damp);
 
@@ -1527,15 +1616,17 @@ export class VehicleSystem {
 
     for (let i = 0; i < p.wheels.length; i++) {
       const w = p.wheels[i];
-      w.spinPivot.rotation.x += (fwdVel / w.radius) * dt;
+      w.spinPivot.rotation.x += (fwdVel / w.radius) * safeDt;
       if (w.isFront) {
         w.steerPivot.rotation.y = p.steerAngle;
       }
     }
 
     // Brake light & nitro flame feedback.
-    const tMat = p.isBraking ? a.tailLensMatBrake : (this.nightMode ? a.tailLensMatNight : a.tailLensMatIdle);
-    for (let i = 0; i < p.tailLenses.length; i++) p.tailLenses[i].material = tMat;
+    if (p.tailLenses && p.tailLenses.length > 0) {
+      const tMat = p.isBraking ? a.tailLensMatBrake : (this.nightMode ? a.tailLensMatNight : a.tailLensMatIdle);
+      for (let i = 0; i < p.tailLenses.length; i++) p.tailLenses[i].material = tMat;
+    }
     if (p.emissiveTails.length > 0) {
       const inten = p.isBraking ? 4.2 : (this.nightMode ? 1.8 : 0.55);
       for (let i = 0; i < p.emissiveTails.length; i++) p.emissiveTails[i].emissiveIntensity = inten;
@@ -1561,9 +1652,39 @@ export class VehicleSystem {
     bar.blueMat.color.setHex(blueOn ? 0x2299ff : 0x08203b);
   }
 
+  _rebuildTrafficGrid() {
+    this._trafficGrid.clear();
+    this._trafficGridBucketCount = 0;
+    for (let i = 0; i < this.traffic.length; i++) {
+      const car = this.traffic[i];
+      if (!car.active || !car.lane) continue;
+      const cx = Math.floor(car.x / TRAFFIC_GRID_CELL);
+      const cz = Math.floor(car.z / TRAFFIC_GRID_CELL);
+      const key = (cx + 32768) * 65536 + (cz + 32768);
+      let bucket = this._trafficGrid.get(key);
+      if (!bucket) {
+        bucket = this._trafficGridBuckets[this._trafficGridBucketCount++];
+        if (!bucket) {
+          bucket = [];
+          this._trafficGridBuckets.push(bucket);
+        } else {
+          bucket.length = 0;
+        }
+        this._trafficGrid.set(key, bucket);
+      }
+      bucket.push(car);
+    }
+  }
+
   _updateTraffic(dt, elapsed, refX, refZ) {
+    const safeDt = Math.min(Math.max(dt || 0.016, 0.001), 0.05);
     const px = this.player?.x ?? refX;
     const pz = this.player?.z ?? refZ;
+    const pHalfL = this.player?.dims?.halfL ?? 2.3;
+    const pHalfW = this.player?.dims?.halfW ?? 0.95;
+
+    // Rebuild 20m spatial hash grid once per frame (O(N) instead of O(N^2)).
+    this._rebuildTrafficGrid();
 
     for (let i = 0; i < this.traffic.length; i++) {
       const car = this.traffic[i];
@@ -1574,13 +1695,14 @@ export class VehicleSystem {
         continue;
       }
 
-      const distToRef = Math.hypot(car.x - refX, car.z - refZ);
-      if (distToRef > TRAFFIC_MAX_DIST) {
+      const rdx = car.x - refX;
+      const rdz = car.z - refZ;
+      if (rdx * rdx + rdz * rdz > TRAFFIC_MAX_DIST_SQ) {
         this._assignNearbyLane(car, refX, refZ, TRAFFIC_RECYCLE_MIN, TRAFFIC_RECYCLE_MAX, false);
         continue;
       }
 
-      // Simple look-ahead spacing brake so taxis queue instead of driving straight through each other or player.
+      // Look-ahead spacing brake using actual vehicle half-lengths so buses don't overlap taxis.
       let targetSpeed = car.cruiseSpeed;
       const fx = Math.sin(car.yaw);
       const fz = Math.cos(car.yaw);
@@ -1588,32 +1710,46 @@ export class VehicleSystem {
       const pdx = px - car.x;
       const pdz = pz - car.z;
       const pfwd = pdx * fx + pdz * fz;
-      const plat = Math.abs(-pdx * fz + pdz * fx);
-      if (pfwd > 0 && pfwd < 14.5 && plat < 2.8) {
-        targetSpeed = Math.min(targetSpeed, pfwd < 7.5 ? 0 : car.cruiseSpeed * ((pfwd - 7.5) / 7.0));
+      const pStopDist = car.dims.halfL + pHalfL + 2.5;
+      const pSlowDist = pStopDist + 5.5;
+      if (pfwd > 0 && pfwd < pSlowDist) {
+        const plat = Math.abs(-pdx * fz + pdz * fx);
+        const pLatLim = Math.max(2.8, (car.dims.halfW + pHalfW) * 0.72);
+        if (plat < pLatLim) {
+          targetSpeed = Math.min(targetSpeed, pfwd < pStopDist ? 0 : car.cruiseSpeed * ((pfwd - pStopDist) / 5.5));
+        }
       }
 
-      for (let j = 0; j < this.traffic.length; j++) {
-        if (i === j) continue;
-        const other = this.traffic[j];
-        if (!other.active) continue;
-        const odx = other.x - car.x;
-        const odz = other.z - car.z;
-        const d2 = odx * odx + odz * odz;
-        if (d2 > 225) continue;
-        const fwd = odx * fx + odz * fz;
-        if (fwd > 0 && fwd < 14.0) {
-          const lat = Math.abs(-odx * fz + odz * fx);
-          if (lat < 2.4) {
-            const factor = THREE.MathUtils.clamp((fwd - 6.8) / 7.2, 0, 1);
-            targetSpeed = Math.min(targetSpeed, other.speed * 0.9 + car.cruiseSpeed * factor * 0.15);
-            if (fwd < 6.8) targetSpeed = 0;
+      const cx0 = Math.floor(car.x / TRAFFIC_GRID_CELL);
+      const cz0 = Math.floor(car.z / TRAFFIC_GRID_CELL);
+      for (let gx = -1; gx <= 1; gx++) {
+        for (let gz = -1; gz <= 1; gz++) {
+          const bucket = this._trafficGrid.get((cx0 + gx + 32768) * 65536 + (cz0 + gz + 32768));
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k++) {
+            const other = bucket[k];
+            if (other === car) continue;
+            const odx = other.x - car.x;
+            const odz = other.z - car.z;
+            const stopDist = car.dims.halfL + other.dims.halfL + 2.5;
+            const slowDist = stopDist + 5.5;
+            if (odx * odx + odz * odz > slowDist * slowDist) continue;
+            const fwd = odx * fx + odz * fz;
+            if (fwd > 0 && fwd < slowDist) {
+              const lat = Math.abs(-odx * fz + odz * fx);
+              const latLim = Math.max(2.4, (car.dims.halfW + other.dims.halfW) * 0.65);
+              if (lat < latLim) {
+                const factor = THREE.MathUtils.clamp((fwd - stopDist) / 5.5, 0, 1);
+                targetSpeed = Math.min(targetSpeed, other.speed * 0.9 + car.cruiseSpeed * factor * 0.15);
+                if (fwd < stopDist) targetSpeed = 0;
+              }
+            }
           }
         }
       }
 
-      car.speed = THREE.MathUtils.lerp(car.speed, targetSpeed, 1 - Math.exp(-4.5 * dt));
-      car.dist += car.speed * car.dir * dt;
+      car.speed = THREE.MathUtils.lerp(car.speed, targetSpeed, 1 - Math.exp(-4.5 * safeDt));
+      car.dist += car.speed * car.dir * safeDt;
 
       if (car.dist > car.lane.totalLen || car.dist < 0) {
         this._assignNearbyLane(car, refX, refZ, TRAFFIC_RECYCLE_MIN, TRAFFIC_RECYCLE_MAX, false);
@@ -1621,21 +1757,21 @@ export class VehicleSystem {
       }
 
       const pose = this._sampleLane(car.lane, car.dist, car.dir, car.laneOffset);
-      car.bumpVx *= Math.exp(-5.0 * dt);
-      car.bumpVz *= Math.exp(-5.0 * dt);
-      car.bumpOx = (car.bumpOx + car.bumpVx * dt) * Math.exp(-2.8 * dt);
-      car.bumpOz = (car.bumpOz + car.bumpVz * dt) * Math.exp(-2.8 * dt);
+      car.bumpVx *= Math.exp(-5.0 * safeDt);
+      car.bumpVz *= Math.exp(-5.0 * safeDt);
+      car.bumpOx = (car.bumpOx + car.bumpVx * safeDt) * Math.exp(-2.8 * safeDt);
+      car.bumpOz = (car.bumpOz + car.bumpVz * safeDt) * Math.exp(-2.8 * safeDt);
 
       car.x = pose.x + car.bumpOx;
       car.z = pose.z + car.bumpOz;
       car.y = this._groundY(car.x, car.z);
-      car.yaw += shortestAngleDiff(car.yaw, pose.yaw) * (1 - Math.exp(-8.5 * dt));
+      car.yaw += shortestAngleDiff(car.yaw, pose.yaw) * (1 - Math.exp(-8.5 * safeDt));
 
       car.mesh.position.set(car.x, car.y, car.z);
       car.mesh.rotation.y = car.yaw;
 
       for (let w = 0; w < car.wheels.length; w++) {
-        car.wheels[w].spinPivot.rotation.x += (car.speed / car.wheels[w].radius) * dt;
+        car.wheels[w].spinPivot.rotation.x += (car.speed / car.wheels[w].radius) * safeDt;
       }
       if (car.policeBar) {
         this._updatePoliceBar(car.policeBar, elapsed, car.phase);
@@ -1646,7 +1782,8 @@ export class VehicleSystem {
   _resolveTrafficPlayerCollisions() {
     const p = this.player;
     if (!p) return;
-    const pr = Math.max(1.35, Math.min(1.9, p.dims.halfW + 0.55));
+    const pr = Math.min(2.6, Math.max(1.45, p.dims.halfL * 0.56));
+    const hasResolve = typeof this.world?.resolveCircle === 'function';
 
     for (let i = 0; i < this.traffic.length; i++) {
       const car = this.traffic[i];
@@ -1654,7 +1791,8 @@ export class VehicleSystem {
       const dx = p.x - car.x;
       const dz = p.z - car.z;
       const d2 = dx * dx + dz * dz;
-      const minDist = pr + Math.max(1.25, Math.min(2.1, car.dims.halfW + 0.65));
+      const cr = Math.min(2.6, Math.max(1.35, car.dims.halfL * 0.56));
+      const minDist = pr + cr;
       if (d2 >= minDist * minDist || d2 < 0.0001) continue;
 
       const d = Math.sqrt(d2);
@@ -1681,6 +1819,37 @@ export class VehicleSystem {
         p.speed = p.vx * Math.sin(p.yaw) + p.vz * Math.cos(p.yaw);
       }
 
+      // Re-resolve both vehicles against building colliders and re-ground so neither gets shoved inside walls.
+      if (hasResolve) {
+        const pRes = this.world.resolveCircle(p.x, p.z, pr);
+        if (pRes && Number.isFinite(pRes.x) && Number.isFinite(pRes.z)) {
+          const pdx = pRes.x - p.x;
+          const pdz = pRes.z - p.z;
+          const pMoved = Math.hypot(pdx, pdz);
+          if (pMoved > 0.001) {
+            p.x = pRes.x;
+            p.z = pRes.z;
+            const wnx = Number.isFinite(pRes.nx) ? pRes.nx : pdx / pMoved;
+            const wnz = Number.isFinite(pRes.nz) ? pRes.nz : pdz / pMoved;
+            const wvn = p.vx * wnx + p.vz * wnz;
+            if (wvn < 0) {
+              p.vx -= wvn * wnx;
+              p.vz -= wvn * wnz;
+              p.speed = p.vx * Math.sin(p.yaw) + p.vz * Math.cos(p.yaw);
+            }
+          }
+        }
+        const cRes = this.world.resolveCircle(car.x, car.z, cr);
+        if (cRes && Number.isFinite(cRes.x) && Number.isFinite(cRes.z)) {
+          car.bumpOx += cRes.x - car.x;
+          car.bumpOz += cRes.z - car.z;
+          car.x = cRes.x;
+          car.z = cRes.z;
+        }
+      }
+
+      p.y = this._groundY(p.x, p.z);
+      car.y = this._groundY(car.x, car.z);
       p.mesh.position.set(p.x, p.y, p.z);
       car.mesh.position.set(car.x, car.y, car.z);
     }

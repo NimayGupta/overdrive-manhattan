@@ -18,13 +18,17 @@ const POLICE_BOUNTY_CASH = 200;
 const POLICE_BOUNTY_XP = 50;
 
 const ESCAPE_DURATION = 16.0;
+const ESCAPE_CLEAR_DIST = 36.0;
 const ESCAPE_BONUS_CASH = 150;
 const ESCAPE_BONUS_XP = 40;
 
 const CHECKPOINT_TRIGGER_RADIUS = 18.0;
+const BANK_AUTOCRACK_RADIUS = 11.0;
+const BANK_INTERACT_RADIUS = 22.0;
 const RING_RADIUS = 6.5;
 
 const STAR_THRESHOLDS = [20, 50, 80];
+const _xzScratch = { x: 0, z: 0 };
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -49,7 +53,9 @@ function extractXZ(pos) {
   const x = Number(pos.x);
   const z = Number(pos.z);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
-  return { x, z };
+  _xzScratch.x = x;
+  _xzScratch.z = z;
+  return _xzScratch;
 }
 
 function buildMissionDefs() {
@@ -84,7 +90,7 @@ function buildMissionDefs() {
     {
       id: 'bank_heist',
       title: 'Free City Bank Run',
-      objective: 'Reach Free City Bank (20, -72) & crack vault [B]',
+      objective: 'Reach Free City Bank & crack vault [B]',
       target: 2,
       timeLimit: null,
       reward: { cash: 500, xp: 90 },
@@ -145,6 +151,8 @@ export class MissionSystem {
     // Active NYPD units
     this._unitSeq = 0;
     this.policeUnits = [];
+    this._alivePoliceView = [];
+    this._policeViewDirty = true;
     this._policeGroup = new THREE.Group();
     this._policeGroup.name = 'nypd_pursuit_units';
     this.scene?.add(this._policeGroup);
@@ -383,10 +391,7 @@ export class MissionSystem {
             }
           });
           wrapper.add(template);
-          wrapper.updateMatrixWorld(true);
-
-          const normBox = new THREE.Box3().setFromObject(wrapper);
-          const roofY = clamp(normBox.max.y, 1.55, 2.35);
+          const roofY = clamp(size.y * scale, 1.55, 2.35);
 
           this._policeTemplate = { root: wrapper, roofY };
 
@@ -526,7 +531,15 @@ export class MissionSystem {
     }
 
     group.add(body, cabin, windshield, doors, bumper);
-    return { root: group, roofY: 1.84, flashMats: [navyMat] };
+    return {
+      root: group,
+      roofY: 1.84,
+      flashMats: [{
+        mat: navyMat,
+        origEmissive: navyMat.emissive.clone(),
+        origIntensity: navyMat.emissiveIntensity,
+      }],
+    };
   }
 
   _attachPoliceBodyVisual(unit) {
@@ -547,13 +560,25 @@ export class MissionSystem {
           node.material = node.material.map((m) => {
             const c = m.clone();
             unit.ownedMats.add(c);
-            if ('emissive' in c) flashMats.push(c);
+            if ('emissive' in c && c.emissive) {
+              flashMats.push({
+                mat: c,
+                origEmissive: c.emissive.clone(),
+                origIntensity: Number.isFinite(c.emissiveIntensity) ? c.emissiveIntensity : 0,
+              });
+            }
             return c;
           });
         } else {
           const c = node.material.clone();
           unit.ownedMats.add(c);
-          if ('emissive' in c) flashMats.push(c);
+          if ('emissive' in c && c.emissive) {
+            flashMats.push({
+              mat: c,
+              origEmissive: c.emissive.clone(),
+              origIntensity: Number.isFinite(c.emissiveIntensity) ? c.emissiveIntensity : 0,
+            });
+          }
           node.material = c;
         }
       });
@@ -662,6 +687,7 @@ export class MissionSystem {
     this._attachPoliceBodyVisual(unit);
     this._policeGroup?.add(root);
     this.policeUnits.push(unit);
+    this._policeViewDirty = true;
     return unit;
   }
 
@@ -684,18 +710,35 @@ export class MissionSystem {
       unit.alive = false;
       this._disposePoliceUnit(unit);
     }
-    this.policeUnits = [];
+    this.policeUnits.length = 0;
+    this._alivePoliceView.length = 0;
+    this._policeViewDirty = false;
   }
 
   _syncPoliceCount(playerPos) {
     const desired = clamp(this.wantedLevel, 0, 3);
-    // Prune dead units first
-    const aliveUnits = [];
-    for (const u of this.policeUnits) {
-      if (u.alive) aliveUnits.push(u);
-      else this._disposePoliceUnit(u);
+    let hasDead = false;
+    for (let i = 0; i < this.policeUnits.length; i++) {
+      if (!this.policeUnits[i].alive) {
+        hasDead = true;
+        break;
+      }
     }
-    this.policeUnits = aliveUnits;
+    if (!hasDead && this.policeUnits.length === desired) return;
+
+    if (hasDead) {
+      let write = 0;
+      for (let i = 0; i < this.policeUnits.length; i++) {
+        const u = this.policeUnits[i];
+        if (u.alive) {
+          this.policeUnits[write++] = u;
+        } else {
+          this._disposePoliceUnit(u);
+        }
+      }
+      this.policeUnits.length = write;
+      this._policeViewDirty = true;
+    }
 
     while (this.policeUnits.length < desired) {
       this._spawnPoliceUnit(playerPos, this.policeUnits.length, desired);
@@ -705,12 +748,21 @@ export class MissionSystem {
       if (removed) {
         removed.alive = false;
         this._disposePoliceUnit(removed);
+        this._policeViewDirty = true;
       }
     }
   }
 
   getPoliceUnits() {
-    return this.policeUnits.filter((u) => u.alive);
+    if (this._policeViewDirty) {
+      this._alivePoliceView.length = 0;
+      for (let i = 0; i < this.policeUnits.length; i++) {
+        const u = this.policeUnits[i];
+        if (u.alive) this._alivePoliceView.push(u);
+      }
+      this._policeViewDirty = false;
+    }
+    return this._alivePoliceView;
   }
 
   damagePoliceUnit(unit, amount, callbacks = null) {
@@ -740,7 +792,9 @@ export class MissionSystem {
       cb.onToast?.(`NYPD Interceptor Destroyed! +$${POLICE_BOUNTY_CASH} · +${POLICE_BOUNTY_XP} XP${lvlSuffix}`);
 
       this._disposePoliceUnit(unit);
-      this.policeUnits = this.policeUnits.filter((u) => u !== unit);
+      const idx = this.policeUnits.indexOf(unit);
+      if (idx !== -1) this.policeUnits.splice(idx, 1);
+      this._policeViewDirty = true;
       return { destroyed: true, hp: 0, bountyCash: POLICE_BOUNTY_CASH, bountyXp: POLICE_BOUNTY_XP };
     }
 
@@ -764,7 +818,8 @@ export class MissionSystem {
   }
 
   startMission(idOrIndex, opts = {}) {
-    const { silent = false, callbacks = null } = opts;
+    const safeOpts = opts && typeof opts === 'object' ? opts : {};
+    const { silent = false, callbacks = null } = safeOpts;
     let idx = -1;
     if (typeof idOrIndex === 'number') {
       idx = ((Math.floor(idOrIndex) % this._missions.length) + this._missions.length) % this._missions.length;
@@ -794,17 +849,17 @@ export class MissionSystem {
     this._setRingCheckpoint(firstCp);
 
     const cb = callbacks || this._lastCallbacks || {};
-    if (!silent) {
-      this.audio?.play?.('mission');
+    if (!safeOpts?.silent) {
+      this.audio?.play?.('mission_start');
       cb.onToast?.(`Mission: ${def.title} — ${def.objective}`);
     }
 
     return this.getActiveMission();
   }
 
-  startNextMission(callbacks = null) {
+  startNextMission(callbacks = null, opts = {}) {
     const nextIdx = (this._missionIndex + 1) % this._missions.length;
-    return this.startMission(nextIdx, { silent: false, callbacks });
+    return this.startMission(nextIdx, { silent: Boolean(opts?.silent), callbacks });
   }
 
   _completeActiveMission(callbacks = null) {
@@ -881,7 +936,7 @@ export class MissionSystem {
     if (!pt) return false;
     if (this._active.id === 'bank_heist' && !this._active.vaultCracked && !this._active.completed) {
       const cp = this._active.checkpoint;
-      if (cp && Math.hypot(pt.x - cp.x, pt.z - cp.z) <= CHECKPOINT_TRIGGER_RADIUS + 4.0) {
+      if (cp && Math.hypot(pt.x - cp.x, pt.z - cp.z) <= BANK_INTERACT_RADIUS) {
         return this._crackBankVault(callbacks);
       }
     }
@@ -931,13 +986,30 @@ export class MissionSystem {
 
     const pt = extractXZ(playerPos);
     if (pt) {
-      this._lastPlayerPos = pt;
+      this._lastPlayerPos.x = pt.x;
+      this._lastPlayerPos.z = pt.z;
     }
 
-    // 1. Wanted countdown & escape bonus
+    // 1. Wanted countdown & escape bonus (paused/reset while any alive cop is within 36m)
     if (this.wantedLevel > 0) {
-      this.escapeTimer = Math.max(0, this.escapeTimer - safeDt);
       this._syncPoliceCount(this._lastPlayerPos);
+      let copNearby = false;
+      const clearDistSq = ESCAPE_CLEAR_DIST * ESCAPE_CLEAR_DIST;
+      for (let i = 0; i < this.policeUnits.length; i++) {
+        const u = this.policeUnits[i];
+        if (!u.alive) continue;
+        const dx = u.x - this._lastPlayerPos.x;
+        const dz = u.z - this._lastPlayerPos.z;
+        if (dx * dx + dz * dz <= clearDistSq) {
+          copNearby = true;
+          break;
+        }
+      }
+      if (copNearby) {
+        this.escapeTimer = ESCAPE_DURATION;
+      } else {
+        this.escapeTimer = Math.max(0, this.escapeTimer - safeDt);
+      }
 
       if (this.escapeTimer <= 0) {
         this.clearWanted(true, cb);
@@ -958,7 +1030,24 @@ export class MissionSystem {
       }
     }
 
-    // 4. Animate giant golden sky-ring checkpoint marker
+    // 4. Optional dynamic sky-ring tracking for active drone sweep
+    if (this._active.id === 'drone_sweep' && !this._active.completed && typeof cb.getActiveDronePos === 'function') {
+      const dp = cb.getActiveDronePos(this._lastPlayerPos);
+      if (dp && Number.isFinite(dp.x) && Number.isFinite(dp.z)) {
+        if (!this._active.checkpoint) {
+          this._active.checkpoint = { x: dp.x, z: dp.z, label: 'Nearest Drone' };
+        } else {
+          this._active.checkpoint.x = dp.x;
+          this._active.checkpoint.z = dp.z;
+        }
+        if (this._ringGroup) {
+          this._ringGroup.position.set(dp.x, 0, dp.z);
+          this._ringGroup.visible = true;
+        }
+      }
+    }
+
+    // 5. Animate giant golden sky-ring checkpoint marker
     if (this._ringGroup?.visible) {
       this._ringOuter.rotation.y = t * 0.72;
       this._ringHalo.rotation.y = t * 0.72;
@@ -1014,7 +1103,7 @@ export class MissionSystem {
         }
       } else if (this._active.id === 'bank_heist') {
         if (!this._active.vaultCracked && cp && pt) {
-          if (Math.hypot(pt.x - cp.x, pt.z - cp.z) <= CHECKPOINT_TRIGGER_RADIUS) {
+          if (Math.hypot(pt.x - cp.x, pt.z - cp.z) <= BANK_AUTOCRACK_RADIUS) {
             this._crackBankVault(cb);
           }
         } else if (this._active.vaultCracked && this.wantedLevel === 0) {
@@ -1053,14 +1142,20 @@ export class MissionSystem {
       if (unit.attackCooldown > 0) unit.attackCooldown = Math.max(0, unit.attackCooldown - dt);
       if (unit.spawnGrace > 0) unit.spawnGrace = Math.max(0, unit.spawnGrace - dt);
 
-      // Hit flash decay
+      // Hit flash decay (restores native GLB emissive color & intensity)
       if (unit.hitFlash > 0) {
         unit.hitFlash = Math.max(0, unit.hitFlash - dt);
         const flashAmt = clamp(unit.hitFlash / 0.22, 0, 1);
-        for (const m of unit.flashMats) {
-          if (m.emissive) {
-            m.emissive.setHex(flashAmt > 0.01 ? 0xffaa66 : 0x000000);
-            m.emissiveIntensity = flashAmt * 1.4;
+        for (let f = 0; f < unit.flashMats.length; f++) {
+          const entry = unit.flashMats[f];
+          const m = entry.mat;
+          if (!m?.emissive) continue;
+          if (flashAmt > 0.01) {
+            m.emissive.setHex(0xffaa66);
+            m.emissiveIntensity = Math.max(entry.origIntensity, flashAmt * 1.4);
+          } else {
+            m.emissive.copy(entry.origEmissive);
+            m.emissiveIntensity = entry.origIntensity;
           }
         }
       }
@@ -1156,6 +1251,7 @@ export class MissionSystem {
         const newDist = Math.hypot(px - unit.x, pz - unit.z);
         if (newDist <= ramDist && unit.attackCooldown <= 0 && unit.spawnGrace <= 0) {
           unit.attackCooldown = POLICE_RAM_COOLDOWN;
+          this.escapeTimer = ESCAPE_DURATION;
 
           // Recoil bounce away from player so it doesn't stick/clip inside
           const nx = newDist > 0.01 ? (unit.x - px) / newDist : -Math.sin(unit.yaw);
@@ -1163,17 +1259,12 @@ export class MissionSystem {
           unit.vx = nx * 10.5;
           unit.vz = nz * 10.5;
 
-          if (this.gameplay?.stats) {
+          // Single source of truth: delegate health mutation to main.js when callback provided
+          if (typeof cb.onPlayerDamaged === 'function') {
+            cb.onPlayerDamaged(POLICE_RAM_DAMAGE);
+          } else if (this.gameplay?.stats) {
             this.gameplay.stats.health = Math.max(0, this.gameplay.stats.health - POLICE_RAM_DAMAGE);
           }
-
-          cb.onPlayerDamaged?.({
-            amount: POLICE_RAM_DAMAGE,
-            damage: POLICE_RAM_DAMAGE,
-            unit,
-            source: 'nypd_ram',
-            hp: this.gameplay?.stats?.health ?? null,
-          });
         }
       }
 

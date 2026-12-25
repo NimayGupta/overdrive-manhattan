@@ -49,7 +49,10 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
         if rel.startswith("..") or "/../" in rel:
             return None
         full = os.path.normpath(os.path.join(ROOT, *rel.split("/")))
-        if not full.startswith(ROOT):
+        try:
+            if os.path.commonpath([ROOT, full]) != ROOT:
+                return None
+        except ValueError:
             return None
         return full
 
@@ -65,43 +68,58 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
         self._send_cors("no-store")
         self.end_headers()
 
-    def _proxy_upstream(self, base_url, method="GET"):
+    def _send_json_bytes(self, code, data, content_type="application/json", send_body=True):
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self._send_cors("no-store")
+            self.end_headers()
+            if send_body:
+                self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+            pass
+
+    def _proxy_upstream(self, base_url, method="GET", send_body=True):
         target = base_url + self.path
         body = None
         headers = {}
         if method == "POST":
-            length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(min(length, 16384)) if length > 0 else b"{}"
-            headers["Content-Type"] = "application/json"
+            raw_len = self.headers.get("Content-Length", "0")
+            try:
+                length = int(raw_len)
+            except (TypeError, ValueError):
+                self._send_json_bytes(400, b'{"ok":false,"error":"invalid Content-Length"}', send_body=send_body)
+                return
+            if length < 0:
+                self._send_json_bytes(400, b'{"ok":false,"error":"negative Content-Length"}', send_body=send_body)
+                return
+            if length > 65536:
+                self._send_json_bytes(413, b'{"ok":false,"error":"payload too large"}', send_body=send_body)
+                return
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            headers["Content-Type"] = self.headers.get("Content-Type", "application/json")
         req = urllib.request.Request(target, data=body, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=48) as resp:
                 data = resp.read()
-                self.send_response(resp.status)
-                self.send_header("Content-Type", resp.headers.get("Content-Type", "application/json"))
-                self.send_header("Content-Length", str(len(data)))
-                self._send_cors("no-store")
-                self.end_headers()
-                self.wfile.write(data)
+                self._send_json_bytes(
+                    resp.status,
+                    data,
+                    resp.headers.get("Content-Type", "application/json"),
+                    send_body=send_body,
+                )
         except urllib.error.HTTPError as e:
             data = e.read()
-            self.send_response(e.code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
-            self._send_cors("no-store")
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_json_bytes(
+                e.code,
+                data,
+                e.headers.get("Content-Type", "application/json") if e.headers else "application/json",
+                send_body=send_body,
+            )
         except Exception:
-            out = b'{"ok":false,"ready":false,"offline":true}'
-            try:
-                self.send_response(503)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(out)))
-                self._send_cors("no-store")
-                self.end_headers()
-                self.wfile.write(out)
-            except OSError:
-                pass
+            out = b'{"ok":false,"ready":false,"offline":true,"agents":[]}'
+            self._send_json_bytes(503, out, "application/json", send_body=send_body)
 
     def _serve_file(self, send_body=True):
         clean = self.path.split("?", 1)[0]
@@ -111,10 +129,10 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         if clean == "/health":
-            self._proxy_upstream(QWEN_UPSTREAM, "GET")
+            self._proxy_upstream(QWEN_UPSTREAM, "GET", send_body=send_body)
             return
         if clean in ("/health-world", "/world-state", "/economy-history") or clean.startswith("/agent/"):
-            self._proxy_upstream(DQN_UPSTREAM, "GET")
+            self._proxy_upstream(DQN_UPSTREAM, "GET", send_body=send_body)
             return
         fpath = self._safe_path(self.path)
         if not fpath or not os.path.isfile(fpath):
@@ -128,7 +146,7 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
             return
         ext = os.path.splitext(fpath)[1].lower()
         ctype = MIME_TYPES.get(ext, "application/octet-stream")
-        cache = "no-store" if ext in (".html", ".js", ".css") else "public, max-age=3600"
+        cache = "no-store" if ext in (".html", ".js", ".mjs", ".css", ".json") else "public, max-age=3600"
         size = os.path.getsize(fpath)
         try:
             self.send_response(200)

@@ -729,7 +729,7 @@ export class GameplaySystem {
       }
       this._lastFx = px;
       this._lastFz = pz;
-      this.stats.health = Math.max(2, this.stats.health);
+      this.stats.health = Math.max(1, this.stats.health);
     }
 
     // Update spinning golden Free-City coins

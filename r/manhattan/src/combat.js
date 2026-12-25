@@ -57,6 +57,7 @@ const MAX_SHOCKWAVES = 4;
 const MAX_FLASHES = 8;
 
 const AUTO_AIM_COS = Math.cos((16 * Math.PI) / 180); // ~16 deg cone
+const CASH_RAY_TYPES = new Set(['npc', 'ped']);
 const DRONE_RESPAWN_SECS = 32.0;
 const NPC_RESPAWN_SECS = 22.0;
 const COMBO_WINDOW_SECS = 4.5;
@@ -183,6 +184,11 @@ export class CombatSystem {
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'combat_system';
     this.scene?.add(this.rootGroup);
+
+    // Scratch arrays (zero per-frame GC churn)
+    this._targetScratch = [];
+    this._barsScratch = [];
+    this._activeParticleCount = 0;
 
     // Build shared lean geometries & materials (ZERO point lights!)
     this._initSharedAssets();
@@ -418,6 +424,7 @@ export class CombatSystem {
     this._pMesh.instanceMatrix.needsUpdate = true;
     if (this._pMesh.instanceColor) this._pMesh.instanceColor.needsUpdate = true;
     this._pCursor = 0;
+    this._activeParticleCount = 0;
     this.rootGroup.add(this._pMesh);
   }
 
@@ -453,6 +460,7 @@ export class CombatSystem {
         maxLife: 0.9,
         target: null,
         hooks: null,
+        hitSet: null,
         mesh: group,
         bolt,
         core,
@@ -554,7 +562,7 @@ export class CombatSystem {
     this._hpPool = [];
     for (let i = 0; i < MAX_HP_BARS; i++) {
       const wrap = document.createElement('div');
-      wrap.style.cssText = 'position:absolute;display:none;transform:translate(-50%,-100%);width:50px;pointer-events:none;';
+      wrap.style.cssText = 'position:absolute;left:0;top:0;display:none;transform:translate3d(-9999px,-9999px,0) translate(-50%,-100%);width:50px;pointer-events:none;will-change:transform;';
 
       const lbl = document.createElement('div');
       lbl.style.cssText = 'font-size:9px;font-weight:800;letter-spacing:0.04em;text-align:center;color:#f8fafc;text-shadow:0 1px 3px rgba(0,0,0,0.95);margin-bottom:2px;white-space:nowrap;';
@@ -563,21 +571,39 @@ export class CombatSystem {
       track.style.cssText = 'width:100%;height:5px;border-radius:999px;background:rgba(8,12,20,0.82);border:1px solid rgba(255,255,255,0.22);overflow:hidden;box-shadow:0 1px 6px rgba(0,0,0,0.55);';
 
       const fill = document.createElement('div');
-      fill.style.cssText = 'height:100%;width:100%;background:#ff3b5c;border-radius:999px;transition:width 0.06s linear;';
+      fill.style.cssText = 'height:100%;width:100%;background:#ff3b5c;border-radius:999px;';
 
       track.appendChild(fill);
       wrap.append(lbl, track);
       ov.appendChild(wrap);
-      this._hpPool.push({ wrap, lbl, fill });
+      this._hpPool.push({
+        wrap,
+        lbl,
+        fill,
+        visible: false,
+        transform: '',
+        width: '100%',
+        bg: '#ff3b5c',
+        label: '',
+        lblVisible: true,
+      });
     }
 
     // Pooled floating damage/loot numbers (max 14)
     this._popupPool = [];
     for (let i = 0; i < MAX_POPUPS; i++) {
       const el = document.createElement('div');
-      el.style.cssText = 'position:absolute;display:none;transform:translate(-50%,-50%);font-size:14px;font-weight:900;letter-spacing:0.02em;white-space:nowrap;text-shadow:0 2px 6px rgba(0,0,0,0.92),0 0 2px rgba(0,0,0,1);pointer-events:none;will-change:transform,opacity;';
+      el.style.cssText = 'position:absolute;left:0;top:0;display:none;transform:translate3d(-9999px,-9999px,0) translate(-50%,-50%);font-size:14px;font-weight:900;letter-spacing:0.02em;white-space:nowrap;text-shadow:0 2px 6px rgba(0,0,0,0.92),0 0 2px rgba(0,0,0,1);pointer-events:none;will-change:transform,opacity;';
       ov.appendChild(el);
-      this._popupPool.push(el);
+      this._popupPool.push({
+        el,
+        visible: false,
+        text: '',
+        color: '',
+        size: 14,
+        transform: '',
+        opacity: '',
+      });
     }
   }
 
@@ -630,6 +656,7 @@ export class CombatSystem {
       const theta = Math.random() * Math.PI * 2;
       const elev = flat ? (0.35 + Math.random() * 0.8) : (Math.random() * 1.15 - 0.12);
       const spd = speed * (0.45 + Math.random() * 0.85);
+      if (!p.active) this._activeParticleCount += 1;
       p.active = true;
       p.x = x;
       p.y = y;
@@ -765,7 +792,8 @@ export class CombatSystem {
   // --- Target Acquisition ---
 
   _collectTargets(policeUnits = []) {
-    const out = [];
+    const out = this._targetScratch;
+    out.length = 0;
 
     // 1. Rogue Drones
     for (let i = 0; i < this.drones.length; i++) {
@@ -812,7 +840,7 @@ export class CombatSystem {
     if (Array.isArray(npcs)) {
       for (let i = 0; i < npcs.length; i++) {
         const npc = npcs[i];
-        if (!npc) continue;
+        if (!npc || npc.ko === true) continue;
         const st = this._actorStates.get(npc);
         if (st && st.koTimer > 0) continue;
         const h = Number.isFinite(npc.height) ? npc.height : 1.8;
@@ -837,7 +865,7 @@ export class CombatSystem {
     if (Array.isArray(peds)) {
       for (let i = 0; i < peds.length; i++) {
         const ped = peds[i];
-        if (!ped || ped.mesh?.visible === false) continue;
+        if (!ped || ped.ko === true || ped.mesh?.visible === false) continue;
         const st = this._actorStates.get(ped);
         if (st && st.koTimer > 0) continue;
         const h = Number.isFinite(ped.height) ? ped.height : 1.75;
@@ -954,18 +982,33 @@ export class CombatSystem {
   _applyDamageToPolice(unit, dmg, dirX, dirY, dirZ, hooks, isShockwave = false) {
     if (!isPoliceAlive(unit)) return false;
     const st = this._getPoliceState(unit);
-    st.hp = Math.max(0, st.hp - dmg);
-    st.hpBarTimer = 6.0;
-    if (Number.isFinite(unit.hp)) unit.hp = st.hp;
-    this._activePolice.add(unit);
-
     const pos = getPolicePos(unit, this._groundY, _vC);
     this._registerHit(1);
     const comboTag = this.combo >= 2 ? ` x${this.combo}` : '';
     this._spawnFlash(pos.x, pos.y + 0.3, pos.z, 0x8be9ff, isShockwave ? 1.8 : 1.3, 0.12);
     this.spawnBurst(pos.x, pos.y + 0.2, pos.z, 0x3b9eff, isShockwave ? 14 : 9, 10);
     this._spawnPopup(pos.x, pos.y + 1.8, pos.z, `-${dmg}${comboTag}`, '#7de8ff', 14);
-    hooks?.onPoliceHit?.(unit, dmg, this.combo);
+
+    // Single source of truth: let missions.damagePoliceUnit() mutate HP, award +$200, and explode once.
+    if (typeof hooks?.onPoliceHit === 'function') {
+      hooks.onPoliceHit(unit, dmg, this.combo);
+      hooks?.onCrime?.('assault', { x: pos.x, y: pos.y, z: pos.z, entity: unit, isPolice: true });
+      if (Number.isFinite(unit.hp)) st.hp = unit.hp;
+      if (isPoliceAlive(unit)) {
+        st.hpBarTimer = 6.0;
+        this._activePolice.add(unit);
+      } else {
+        this.shake = clamp(this.shake + 0.52, 0, 1);
+        this._activePolice.delete(unit);
+      }
+      return true;
+    }
+
+    // Standalone fallback when no external police handler is provided
+    st.hp = Math.max(0, st.hp - dmg);
+    st.hpBarTimer = 6.0;
+    if (Number.isFinite(unit.hp)) unit.hp = st.hp;
+    this._activePolice.add(unit);
     hooks?.onCrime?.('assault', { x: pos.x, y: pos.y, z: pos.z, entity: unit, isPolice: true });
 
     if (st.hp <= 0) {
@@ -1011,6 +1054,7 @@ export class CombatSystem {
       st.koTimer = NPC_RESPAWN_SECS;
       st.koElapsed = 0;
       st.koSpinDir = Math.random() < 0.5 ? -1 : 1;
+      entity.ko = true;
       st.kbVx += dirX * (isShockwave ? 8.0 : 4.2);
       st.kbVz += dirZ * (isShockwave ? 8.0 : 4.2);
       st.kbVy = Math.max(st.kbVy, isShockwave ? 8.2 : 4.0);
@@ -1045,8 +1089,9 @@ export class CombatSystem {
     const st = this._getActorState(entity, isNamed);
     if (st.koTimer > 0) return false;
 
-    // Spend $10 if player can afford it; otherwise Free City promo bill keeps it joyful!
-    if ((this.gameplay?.stats?.cash ?? 0) >= 10) {
+    // Skip spending $10 when already allied and at full HP.
+    const alreadyMaxAllied = st.allied && st.hp >= st.maxHp;
+    if (!alreadyMaxAllied && (this.gameplay?.stats?.cash ?? 0) >= 10) {
       this.gameplay.spendCash(10);
     }
 
@@ -1056,12 +1101,12 @@ export class CombatSystem {
     this._activeActors.add(st);
 
     if (entity.dqn) {
-      entity.dqn.money = (Number(entity.dqn.money) || 0) + 10;
+      if (!alreadyMaxAllied) entity.dqn.money = (Number(entity.dqn.money) || 0) + 10;
       entity.dqn.energy = Math.min(100, (Number(entity.dqn.energy) || 50) + 18);
-      if (Number.isFinite(entity.dqn.allies)) entity.dqn.allies += 1;
+      if (!alreadyMaxAllied && Number.isFinite(entity.dqn.allies)) entity.dqn.allies += 1;
     }
 
-    const deed = this.gameplay?.recordGoodDeed?.(10, 18);
+    const deed = !alreadyMaxAllied ? this.gameplay?.recordGoodDeed?.(10, 18) : null;
     if (isNamed) {
       const quips = [
         'Cash rain! You’re the real deal!',
@@ -1079,7 +1124,7 @@ export class CombatSystem {
     this._registerHit(1);
     this._spawnFlash(entity.x, baseY + h * 0.55, entity.z, 0x3cff82, 1.05, 0.16);
     this.spawnBurst(entity.x, baseY + h * 0.72, entity.z, 0x3cff82, 12, 6.8, { flat: true, scale: 1.25 });
-    this._spawnPopup(entity.x, baseY + h + 0.65, entity.z, 'ALLY +$10!', '#4dff91', 15);
+    this._spawnPopup(entity.x, baseY + h + 0.65, entity.z, alreadyMaxAllied ? 'ALLY!' : 'ALLY +$10!', '#4dff91', 15);
     this.audio?.play?.('tip');
     if (deed?.leveledUp) this.audio?.play?.('levelup');
     return true;
@@ -1170,7 +1215,7 @@ export class CombatSystem {
       dir,
       w.range,
       policeUnits,
-      isCash ? { onlyTypes: new Set(['npc', 'ped']) } : {}
+      isCash ? { onlyTypes: CASH_RAY_TYPES } : {}
     );
 
     let shotDirX = dir.x;
@@ -1190,6 +1235,7 @@ export class CombatSystem {
 
     // Spawn sleek pooled projectile bolt (or fluttering green $10 bills!)
     const volley = isCash ? 3 : 1;
+    const hitSet = isCash ? new Set() : null;
     for (let v = 0; v < volley; v++) {
       const slot = this._allocProjectile();
       const spread = isCash ? (v - 1) * 0.055 : 0;
@@ -1217,6 +1263,7 @@ export class CombatSystem {
       slot.maxLife = w.range / w.speed;
       slot.target = v === (isCash ? 1 : 0) ? target : null;
       slot.hooks = hooks;
+      slot.hitSet = hitSet;
 
       slot.bolt.visible = !isCash;
       slot.core.visible = !isCash;
@@ -1286,6 +1333,15 @@ export class CombatSystem {
   }
 
   _updateProjectiles(dt, policeUnits) {
+    let hasActive = false;
+    for (let i = 0; i < this._projectiles.length; i++) {
+      if (this._projectiles[i].active) {
+        hasActive = true;
+        break;
+      }
+    }
+    if (!hasActive) return;
+
     const targets = this._collectTargets(policeUnits);
 
     for (let i = 0; i < this._projectiles.length; i++) {
@@ -1295,6 +1351,9 @@ export class CombatSystem {
       p.life += dt;
       if (p.life >= p.maxLife) {
         p.active = false;
+        p.target = null;
+        p.hooks = null;
+        p.hitSet = null;
         p.mesh.visible = false;
         continue;
       }
@@ -1302,29 +1361,38 @@ export class CombatSystem {
       // Subtle soft homing if locked onto a live target (keeps action crisp vs moving drones/cruisers)
       if (p.target && p.target.entity) {
         const ent = p.target.entity;
-        let tx = ent.x;
-        let ty = p.target.y;
-        let tz = ent.z;
-        if (p.target.type === 'police') {
-          const pp = getPolicePos(ent, this._groundY, _vC);
-          tx = pp.x;
-          ty = pp.y;
-          tz = pp.z;
-        } else if (p.target.type === 'drone') {
-          ty = ent.y;
+        const tType = p.target.type;
+        const isDead =
+          (tType === 'drone' && ent.alive === false) ||
+          (tType === 'police' && !isPoliceAlive(ent)) ||
+          ((tType === 'npc' || tType === 'ped') && ent.ko === true);
+        if (isDead) {
+          p.target = null;
         } else {
-          const h = Number.isFinite(ent.height) ? ent.height : 1.8;
-          ty = (Number.isFinite(ent.y) ? ent.y : this._groundY) + h * 0.56;
-        }
-        const dx = tx - p.x;
-        const dy = ty - p.y;
-        const dz = tz - p.z;
-        const d = Math.hypot(dx, dy, dz);
-        if (d > 0.1) {
-          const blend = 1 - Math.exp(-12 * dt);
-          p.vx += ((dx / d) * p.speed - p.vx) * blend;
-          p.vy += ((dy / d) * p.speed - p.vy) * blend;
-          p.vz += ((dz / d) * p.speed - p.vz) * blend;
+          let tx = ent.x;
+          let ty = p.target.y;
+          let tz = ent.z;
+          if (tType === 'police') {
+            const pp = getPolicePos(ent, this._groundY, _vC);
+            tx = pp.x;
+            ty = pp.y;
+            tz = pp.z;
+          } else if (tType === 'drone') {
+            ty = ent.y;
+          } else {
+            const h = Number.isFinite(ent.height) ? ent.height : 1.8;
+            ty = (Number.isFinite(ent.y) ? ent.y : this._groundY) + h * 0.56;
+          }
+          const dx = tx - p.x;
+          const dy = ty - p.y;
+          const dz = tz - p.z;
+          const d = Math.hypot(dx, dy, dz);
+          if (d > 0.1) {
+            const blend = 1 - Math.exp(-12 * dt);
+            p.vx += ((dx / d) * p.speed - p.vx) * blend;
+            p.vy += ((dy / d) * p.speed - p.vy) * blend;
+            p.vz += ((dz / d) * p.speed - p.vz) * blend;
+          }
         }
       }
 
@@ -1345,8 +1413,11 @@ export class CombatSystem {
       let collided = false;
       for (let j = 0; j < targets.length; j++) {
         const t = targets[j];
-        // Cash Ray only interacts with citizens & named NPCs
-        if (p.weaponIdx === 2 && t.type !== 'npc' && t.type !== 'ped') continue;
+        // Cash Ray only interacts with citizens & named NPCs (once per volley)
+        if (p.weaponIdx === 2) {
+          if (!CASH_RAY_TYPES.has(t.type)) continue;
+          if (p.hitSet && p.hitSet.has(t.entity)) continue;
+        }
 
         const r = (t.hitRadius || 1.0) + 0.35;
         const dSq = distSqPointToSegment(t.x, t.y, t.z, p.prevX, p.prevY, p.prevZ, p.x, p.y, p.z);
@@ -1357,6 +1428,7 @@ export class CombatSystem {
           const dz = p.vz * inv;
 
           if (p.weaponIdx === 2) {
+            if (p.hitSet) p.hitSet.add(t.entity);
             this._applyCashRayToActor(t.entity, Boolean(t.isNamed));
           } else if (t.type === 'drone') {
             this._applyDamageToDrone(t.entity, p.damage, dx, dy, dz, p.hooks, false);
@@ -1375,6 +1447,9 @@ export class CombatSystem {
           this.spawnBurst(p.x, this._groundY + 0.15, p.z, p.weaponIdx === 2 ? 0x3cff82 : 0x29f2ff, 4, 4.5, { flat: p.weaponIdx === 2, life: 0.3 });
         }
         p.active = false;
+        p.target = null;
+        p.hooks = null;
+        p.hitSet = null;
         p.mesh.visible = false;
       }
     }
@@ -1492,6 +1567,7 @@ export class CombatSystem {
           st.koElapsed = 0;
           st.liftY = 0;
           st.kbVx = st.kbVy = st.kbVz = 0;
+          ent.ko = false;
           ent.mesh.visible = true;
           ent.mesh.rotation.x = 0;
           ent.mesh.rotation.z = 0;
@@ -1553,6 +1629,7 @@ export class CombatSystem {
   }
 
   _updateParticles(dt) {
+    if (this._activeParticleCount <= 0) return;
     let dirty = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this._particles[i];
@@ -1561,6 +1638,7 @@ export class CombatSystem {
       p.life += dt;
       if (p.life >= p.maxLife) {
         p.active = false;
+        this._activeParticleCount = Math.max(0, this._activeParticleCount - 1);
         _mTmp.makeScale(0, 0, 0);
         this._pMesh.setMatrixAt(i, _mTmp);
         continue;
@@ -1654,7 +1732,8 @@ export class CombatSystem {
     const camPos = camera.position;
 
     // 1. Pooled mini HP bars (max 10 visible)
-    const bars = [];
+    const bars = this._barsScratch;
+    bars.length = 0;
 
     for (let i = 0; i < this.drones.length; i++) {
       const d = this.drones[i];
@@ -1726,16 +1805,40 @@ export class CombatSystem {
 
       const slot = this._hpPool[usedBars++];
       const pct = clamp((b.hp / Math.max(1, b.maxHp)) * 100, 0, 100);
-      slot.wrap.style.left = `${Math.round(sx)}px`;
-      slot.wrap.style.top = `${Math.round(sy)}px`;
-      slot.fill.style.width = `${pct.toFixed(1)}%`;
-      slot.fill.style.background = b.color;
-      slot.lbl.textContent = b.label;
-      slot.lbl.style.display = b.label ? 'block' : 'none';
-      slot.wrap.style.display = 'block';
+      const tx = `translate3d(${Math.round(sx)}px,${Math.round(sy)}px,0) translate(-50%,-100%)`;
+      const widthStr = `${pct.toFixed(1)}%`;
+      const lblVisible = Boolean(b.label);
+      if (slot.transform !== tx) {
+        slot.transform = tx;
+        slot.wrap.style.transform = tx;
+      }
+      if (slot.width !== widthStr) {
+        slot.width = widthStr;
+        slot.fill.style.width = widthStr;
+      }
+      if (slot.bg !== b.color) {
+        slot.bg = b.color;
+        slot.fill.style.background = b.color;
+      }
+      if (slot.label !== b.label) {
+        slot.label = b.label;
+        slot.lbl.textContent = b.label;
+      }
+      if (slot.lblVisible !== lblVisible) {
+        slot.lblVisible = lblVisible;
+        slot.lbl.style.display = lblVisible ? 'block' : 'none';
+      }
+      if (!slot.visible) {
+        slot.visible = true;
+        slot.wrap.style.display = 'block';
+      }
     }
     for (let i = usedBars; i < this._hpPool.length; i++) {
-      this._hpPool[i].wrap.style.display = 'none';
+      const slot = this._hpPool[i];
+      if (slot.visible) {
+        slot.visible = false;
+        slot.wrap.style.display = 'none';
+      }
     }
 
     // 2. Pooled floating damage/loot numbers (max 14)
@@ -1749,20 +1852,42 @@ export class CombatSystem {
       const sy = (-_vA.y * 0.5 + 0.5) * h;
       if (sx < 16 || sx > w - 16 || sy < 16 || sy > h - 16) continue;
 
-      const el = this._popupPool[usedPop++];
+      const slot = this._popupPool[usedPop++];
+      const el = slot.el;
       const popScale = u < 0.16 ? 0.72 + (u / 0.16) * 0.45 : 1.17 - (u - 0.16) * 0.25;
-      const opacity = u < 0.65 ? 1 : clamp(1 - (u - 0.65) / 0.35, 0, 1);
-      el.textContent = p.text;
-      el.style.color = p.color;
-      el.style.fontSize = `${p.size}px`;
-      el.style.left = `${Math.round(sx)}px`;
-      el.style.top = `${Math.round(sy)}px`;
-      el.style.opacity = opacity.toFixed(2);
-      el.style.transform = `translate(-50%, -50%) scale(${popScale.toFixed(2)})`;
-      el.style.display = 'block';
+      const opacityStr = (u < 0.65 ? 1 : clamp(1 - (u - 0.65) / 0.35, 0, 1)).toFixed(2);
+      const tx = `translate3d(${Math.round(sx)}px,${Math.round(sy)}px,0) translate(-50%,-50%) scale(${popScale.toFixed(2)})`;
+      if (slot.text !== p.text) {
+        slot.text = p.text;
+        el.textContent = p.text;
+      }
+      if (slot.color !== p.color) {
+        slot.color = p.color;
+        el.style.color = p.color;
+      }
+      if (slot.size !== p.size) {
+        slot.size = p.size;
+        el.style.fontSize = `${p.size}px`;
+      }
+      if (slot.opacity !== opacityStr) {
+        slot.opacity = opacityStr;
+        el.style.opacity = opacityStr;
+      }
+      if (slot.transform !== tx) {
+        slot.transform = tx;
+        el.style.transform = tx;
+      }
+      if (!slot.visible) {
+        slot.visible = true;
+        el.style.display = 'block';
+      }
     }
     for (let i = usedPop; i < this._popupPool.length; i++) {
-      this._popupPool[i].style.display = 'none';
+      const slot = this._popupPool[i];
+      if (slot.visible) {
+        slot.visible = false;
+        slot.el.style.display = 'none';
+      }
     }
   }
 
@@ -1852,6 +1977,9 @@ export class CombatSystem {
     this._activePopups = [];
     this._activeActors.clear();
     this._activePolice.clear();
+    this._targetScratch.length = 0;
+    this._barsScratch.length = 0;
+    this._activeParticleCount = 0;
     this.rootGroup = null;
   }
 }

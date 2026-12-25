@@ -449,132 +449,6 @@ function createSkyscraperTextures(anisotropy) {
   };
 }
 
-function createRoadTextures(anisotropy) {
-  const S = 256;
-  const rand = mulberry32(99123);
-
-  const cMap = document.createElement('canvas');
-  cMap.width = S;
-  cMap.height = S;
-  const ctxA = cMap.getContext('2d');
-
-  const cRough = document.createElement('canvas');
-  cRough.width = S;
-  cRough.height = S;
-  const ctxR = cRough.getContext('2d');
-
-  // Dark charcoal Manhattan asphalt base
-  ctxA.fillStyle = '#232732';
-  ctxA.fillRect(0, 0, S, S);
-  ctxR.fillStyle = 'rgb(198,198,198)'; // dry aggregate (~0.78)
-  ctxR.fillRect(0, 0, S, S);
-
-  // Subtle aggregate grain + worn wheel tracks
-  for (let i = 0; i < 6500; i++) {
-    const x = Math.floor(rand() * S);
-    const y = Math.floor(rand() * S);
-    const v = 26 + Math.floor(rand() * 28);
-    ctxA.fillStyle = `rgb(${v},${v + 2},${v + 7})`;
-    ctxA.fillRect(x, y, 2, 2);
-  }
-
-  // Subtle lane tire polish bands (slightly darker & smoother)
-  for (const cx of [0.28, 0.72]) {
-    const gA = ctxA.createLinearGradient(S * (cx - 0.14), 0, S * (cx + 0.14), 0);
-    gA.addColorStop(0, 'rgba(10,12,18,0)');
-    gA.addColorStop(0.5, 'rgba(10,12,18,0.28)');
-    gA.addColorStop(1, 'rgba(10,12,18,0)');
-    ctxA.fillStyle = gA;
-    ctxA.fillRect(0, 0, S, S);
-
-    const gR = ctxR.createLinearGradient(S * (cx - 0.14), 0, S * (cx + 0.14), 0);
-    gR.addColorStop(0, 'rgba(110,110,110,0)');
-    gR.addColorStop(0.5, 'rgba(85,85,85,0.55)');
-    gR.addColorStop(1, 'rgba(110,110,110,0)');
-    ctxR.fillStyle = gR;
-    ctxR.fillRect(0, 0, S, S);
-  }
-
-  // Organic damp rain puddle patches in roughnessMap (seamless wrap across edges!)
-  for (let i = 0; i < 24; i++) {
-    const px = rand() * S;
-    const py = rand() * S;
-    const rad = 18 + rand() * 38;
-    for (const ox of [-S, 0, S]) {
-      for (const oy of [-S, 0, S]) {
-        const g = ctxR.createRadialGradient(px + ox, py + oy, 2, px + ox, py + oy, rad);
-        g.addColorStop(0, 'rgba(38,38,38,0.82)'); // glossy wet puddle
-        g.addColorStop(0.6, 'rgba(72,72,72,0.42)');
-        g.addColorStop(1, 'rgba(180,180,180,0)');
-        ctxR.fillStyle = g;
-        ctxR.fillRect(px + ox - rad, py + oy - rad, rad * 2, rad * 2);
-      }
-    }
-  }
-
-  // Subtle weathered curb edges (u near 0 and 1)
-  ctxA.fillStyle = 'rgba(150,158,176,0.28)';
-  ctxA.fillRect(0, 0, 5, S);
-  ctxA.fillRect(S - 5, 0, 5, S);
-
-  // Classic NYC subtle dashed yellow center divider down u = 0.5
-  ctxA.fillStyle = 'rgba(235,184,70,0.46)';
-  for (let y = 16; y < S; y += 64) {
-    ctxA.fillRect(S / 2 - 2, y, 4, 34);
-  }
-
-  return {
-    map: configureTexture(cMap, { isColor: true, anisotropy }),
-    roughnessMap: configureTexture(cRough, { isColor: false, anisotropy }),
-  };
-}
-
-function createSidewalkTexture(anisotropy) {
-  const S = 128;
-  const rand = mulberry32(31415);
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#3c4252';
-  ctx.fillRect(0, 0, S, S);
-  for (let i = 0; i < 1800; i++) {
-    const v = 50 + Math.floor(rand() * 24);
-    ctx.fillStyle = `rgb(${v},${v + 4},${v + 12})`;
-    ctx.fillRect(Math.floor(rand() * S), Math.floor(rand() * S), 2, 2);
-  }
-  ctx.strokeStyle = 'rgba(22,26,34,0.45)';
-  ctx.lineWidth = 2;
-  for (let p = 0; p < S; p += 32) {
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, S);
-    ctx.moveTo(0, p);
-    ctx.lineTo(S, p);
-    ctx.stroke();
-  }
-  return configureTexture(c, { isColor: true, anisotropy });
-}
-
-function createParkTexture(anisotropy) {
-  const S = 128;
-  const rand = mulberry32(88421);
-  const c = document.createElement('canvas');
-  c.width = S;
-  c.height = S;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#296c45';
-  ctx.fillRect(0, 0, S, S);
-  for (let i = 0; i < 2400; i++) {
-    const g = 88 + Math.floor(rand() * 44);
-    const r = 30 + Math.floor(rand() * 22);
-    const b = 52 + Math.floor(rand() * 24);
-    ctx.fillStyle = `rgb(${r},${g},${b})`;
-    ctx.fillRect(Math.floor(rand() * S), Math.floor(rand() * S), 3, 3);
-  }
-  return configureTexture(c, { isColor: true, anisotropy });
-}
-
 // 100% seamless tileable normal map for Three.js Water.js (zero external jpgs!)
 function createWaterNormalsTexture() {
   const S = 256;
@@ -789,7 +663,6 @@ function buildInstancedGroup(parent, propData, placements, { name, castShadow = 
     im.name = `${name || 'prop'}_${pIdx}`;
     im.castShadow = castShadow;
     im.receiveShadow = receiveShadow;
-    im.frustumCulled = false;
 
     for (let i = 0; i < count; i++) {
       const item = placements[i];
@@ -803,6 +676,8 @@ function buildInstancedGroup(parent, propData, placements, { name, castShadow = 
     }
 
     im.instanceMatrix.needsUpdate = true;
+    im.computeBoundingSphere();
+    im.frustumCulled = true;
     parent.add(im);
     meshes.push(im);
   }
@@ -817,15 +692,18 @@ function createColliderResolver(colliderData) {
   const cells = colliderData?.cells || {};
 
   return function resolveCircle(x, z, r = 1.0) {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) {
+      return { x: 0, z: 0, hit: false };
+    }
+    const rad = Number.isFinite(r) ? r : 1.0;
     let px = x;
     let pz = z;
     let hit = false;
 
     // Buildings are bucketed by centroid, so check the 3x3 neighborhood to catch wide footprints
-    const baseGx = Math.floor(px / cellSize);
-    const baseGz = Math.floor(pz / cellSize);
-
     for (let pass = 0; pass < 2; pass++) {
+      const baseGx = Math.floor(px / cellSize);
+      const baseGz = Math.floor(pz / cellSize);
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           const list = cells[`${baseGx + dx}_${baseGz + dz}`];
@@ -838,7 +716,7 @@ function createColliderResolver(colliderData) {
             const maxZ = box[3];
 
             // Quick reject outside expanded AABB
-            if (px < minX - r || px > maxX + r || pz < minZ - r || pz > maxZ + r) {
+            if (px < minX - rad || px > maxX + rad || pz < minZ - rad || pz > maxZ + rad) {
               continue;
             }
 
@@ -855,14 +733,14 @@ function createColliderResolver(colliderData) {
               const dTop = pz - minZ;
               const dBot = maxZ - pz;
               const minD = Math.min(dLeft, dRight, dTop, dBot);
-              if (minD === dLeft) px = minX - r;
-              else if (minD === dRight) px = maxX + r;
-              else if (minD === dTop) pz = minZ - r;
-              else pz = maxZ + r;
+              if (minD === dLeft) px = minX - rad;
+              else if (minD === dRight) px = maxX + rad;
+              else if (minD === dTop) pz = minZ - rad;
+              else pz = maxZ + rad;
               hit = true;
-            } else if (distSq < r * r) {
+            } else if (distSq < rad * rad) {
               const dist = Math.sqrt(distSq);
-              const push = r - dist;
+              const push = rad - dist;
               px += (diffX / dist) * push;
               pz += (diffZ / dist) * push;
               hit = true;
@@ -872,6 +750,9 @@ function createColliderResolver(colliderData) {
       }
     }
 
+    if (!Number.isFinite(px) || !Number.isFinite(pz)) {
+      return { x: Number.isFinite(x) ? x : 0, z: Number.isFinite(z) ? z : 0, hit: false };
+    }
     return { x: px, z: pz, hit };
   };
 }
@@ -900,6 +781,13 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   }
 
   const anisotropy = getMaxAnisotropy(renderer);
+  const glCtx = renderer?.getContext?.();
+  const dbgInfo = glCtx?.getExtension?.('WEBGL_debug_renderer_info');
+  const gpuName = dbgInfo ? String(glCtx.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : '';
+  const isIntegrated = /intel|uhd|iris|swiftshader/i.test(gpuName);
+  let disposed = false;
+  let lastFocusX = 0;
+  let lastFocusZ = 0;
 
   // Load JSON manifests & landmass in parallel
   const fetchJson = async (url) => {
@@ -940,9 +828,9 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   sun.name = 'manhattan_sun';
   sun.position.copy(initialPreset.sunDir).multiplyScalar(420);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(isIntegrated ? 1024 : 2048, isIntegrated ? 1024 : 2048);
   sun.shadow.camera.near = 40;
-  sun.shadow.camera.far = 1400;
+  sun.shadow.camera.far = isIntegrated ? 900 : 1400;
   sun.shadow.camera.left = -260;
   sun.shadow.camera.right = 260;
   sun.shadow.camera.top = 260;
@@ -981,7 +869,6 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   const brickNormal = loadTiledTex('./assets/textures/brick/normal.jpg', 2, 2, false);
 
   const wallTex = createSkyscraperTextures(anisotropy);
-  const roadTex = createRoadTextures(anisotropy);
   const waterNormals = createWaterNormalsTexture();
 
   // Shared district wall materials (chunks lack COLOR_0 on export, so district tints avoid black meshes!)
@@ -1087,6 +974,36 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   if (water.material?.uniforms?.size) {
     water.material.uniforms.size.value = 3.2;
   }
+  let propsGroup = null;
+  let venuesGroup = null;
+  let waterMirrorFrame = 0;
+  const origWaterOnBeforeRender = water.onBeforeRender;
+  if (typeof origWaterOnBeforeRender === 'function') {
+    water.onBeforeRender = function (r, s, cam, geometry, material, group) {
+      if (!cam) return;
+      const cp = cam.position;
+      if (Math.abs(cp.x) < 900 && cp.z > -1800 && cp.z < 4600 && cp.y < 38) {
+        waterMirrorFrame = 0;
+        return;
+      }
+      if ((waterMirrorFrame++ % 3) !== 0) {
+        return;
+      }
+      const prevPropsVis = propsGroup ? propsGroup.visible : false;
+      const prevVenuesVis = venuesGroup ? venuesGroup.visible : false;
+      const prevFar = cam.far;
+      if (propsGroup) propsGroup.visible = false;
+      if (venuesGroup) venuesGroup.visible = false;
+      if (cam.far > 4500) cam.far = 4500;
+      try {
+        origWaterOnBeforeRender.call(this, r, s, cam, geometry, material, group);
+      } finally {
+        cam.far = prevFar;
+        if (propsGroup) propsGroup.visible = prevPropsVis;
+        if (venuesGroup) venuesGroup.visible = prevVenuesVis;
+      }
+    };
+  }
   scene.add(water);
 
   // --- Manhattan Island Landmass ---
@@ -1166,7 +1083,10 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
             }
           });
 
-          obj.visible = distSq <= CULL_RADIUS_SQ;
+          if (disposed) return;
+          const cx = chunkMeta.x - lastFocusX;
+          const cz = chunkMeta.z - lastFocusZ;
+          obj.visible = cx * cx + cz * cz <= CULL_RADIUS_SQ;
           cityGroup.add(obj);
           chunkRecords.push({
             cx: chunkMeta.cx,
@@ -1191,7 +1111,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   // Stream outer Manhattan, Brooklyn, Queens & Central Park seamlessly in background!
   if (priorityCount < sortedChunks.length) {
     (async () => {
-      for (let i = priorityCount; i < sortedChunks.length; i += CHUNK_BATCH_SIZE) {
+      for (let i = priorityCount; i < sortedChunks.length && !disposed; i += CHUNK_BATCH_SIZE) {
         await loadChunkBatch(sortedChunks.slice(i, i + CHUNK_BATCH_SIZE));
       }
     })();
@@ -1228,10 +1148,11 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
 
           obj.traverse((child) => {
             if (!child.isMesh) return;
-            child.castShadow = true;
             child.receiveShadow = true;
 
             const mats = Array.isArray(child.material) ? child.material : [child.material];
+            let hasFlatEmissiveMat = false;
+            let hasOpaqueStructMat = false;
             for (const mat of mats) {
               if (!mat) continue;
               if ('envMapIntensity' in mat) mat.envMapIntensity = 1.15;
@@ -1240,6 +1161,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
 
               // Give plain blank Times Square billboard screens rich vibrant ad artwork!
               if (isTimesSqSign && isNeon && !mat.map) {
+                hasFlatEmissiveMat = true;
                 const bc = document.createElement('canvas');
                 bc.width = 256; bc.height = 128;
                 const bx = bc.getContext('2d');
@@ -1265,12 +1187,14 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
                 mat.color.setHex(0xffffff);
                 mat.emissive.setHex(0xffffff);
                 mat.emissiveIntensity = initialPreset.landmarkNeon;
+                mat.needsUpdate = true;
                 if (!landmarkNeonMats.some((e) => e.mat === mat)) {
                   landmarkNeonMats.push({ mat, factor: 1.0 });
                 }
                 continue;
               }
               if (isNeon && mat.emissive && mat.color) {
+                hasFlatEmissiveMat = true;
                 const factor = isTimesSqSign ? 1.18 : 0.95;
                 mat.emissive.copy(mat.color);
                 mat.emissiveIntensity = initialPreset.landmarkNeon * factor;
@@ -1278,6 +1202,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
                   landmarkNeonMats.push({ mat, factor });
                 }
               } else if (windowPattern.test(mName) && mat.emissive) {
+                hasFlatEmissiveMat = true;
                 const factor = isTimesSqSign ? 1.1 : 0.85;
                 mat.emissive.setHex(0xffd79e);
                 mat.emissiveIntensity = initialPreset.landmarkWindow * factor;
@@ -1285,19 +1210,24 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
                 if (!landmarkWindowMats.some((e) => e.mat === mat)) {
                   landmarkWindowMats.push({ mat, factor });
                 }
-              } else if (isTimesSqSign && mat.emissive && mat.color) {
-                // Subtle ambient glow on Times Square structural facades for vibrant downtown bounce
-                const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b;
-                if (lum > 0.35) {
-                  const factor = 0.6;
-                  mat.emissive.copy(mat.color);
-                  mat.emissiveIntensity = initialPreset.landmarkWindow * factor;
-                  if (!landmarkWindowMats.some((e) => e.mat === mat)) {
-                    landmarkWindowMats.push({ mat, factor });
+              } else {
+                hasOpaqueStructMat = true;
+                if (isTimesSqSign && mat.emissive && mat.color) {
+                  // Subtle ambient glow on Times Square structural facades for vibrant downtown bounce
+                  const lum = 0.2126 * mat.color.r + 0.7152 * mat.color.g + 0.0722 * mat.color.b;
+                  if (lum > 0.35) {
+                    const factor = 0.6;
+                    mat.emissive.copy(mat.color);
+                    mat.emissiveIntensity = initialPreset.landmarkWindow * factor;
+                    if (!landmarkWindowMats.some((e) => e.mat === mat)) {
+                      landmarkWindowMats.push({ mat, factor });
+                    }
                   }
                 }
               }
             }
+            // Skip shadow casting on flat neon/window/screen-only landmark meshes
+            child.castShadow = hasOpaqueStructMat || !hasFlatEmissiveMat;
           });
 
           landmarksGroup.add(obj);
@@ -1319,7 +1249,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
 
   // --- Instanced Polyfork NYC Street Props ---
   report(0.86, 'Populating NYC streetlights, trees, hydrants & hot dog carts…');
-  const propsGroup = new THREE.Group();
+  propsGroup = new THREE.Group();
   propsGroup.name = 'manhattan_props';
   scene.add(propsGroup);
 
@@ -1344,9 +1274,9 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   // Recolor Polyfork drab orange-brown traffic/street light poles to authentic NYC DOT charcoal steel!
   const tlParts = Array.isArray(trafficLightModel) ? trafficLightModel : (trafficLightModel?.parts || []);
   for (const part of tlParts) {
-    const mc = part.material?.color;
+    if (!part.material || Array.isArray(part.material)) continue;
+    const mc = part.material.color;
     if (mc && mc.r > 0.45 && mc.g > 0.25 && mc.b < 0.35) {
-      part.material = part.material.clone();
       part.material.color.setHex(0x28303d);
       if ('metalness' in part.material) part.material.metalness = 0.55;
       if ('roughness' in part.material) part.material.roughness = 0.45;
@@ -1363,15 +1293,19 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     scale: 1,
   }));
   // Offset traffic light poles +8.5m onto the curb corner so cars NEVER spawn/drive through them!
-  const trafficLightPlacements = (propsData.trafficLights || []).map((row) => {
-    const yaw = Math.floor(hash2D(row[0], row[1]) * 4) * (Math.PI * 0.5);
-    return [row[0] + Math.cos(yaw) * 8.5, row[1] + Math.sin(yaw) * 8.5, yaw];
-  }).filter((r) => finiteRow(r) && isClearOfSpawns(r[0], r[1], 24)).map((row) => ({
-    x: row[0],
-    z: row[1],
-    yaw: row[2],
-    scale: 1,
-  }));
+  const trafficLightPlacements = (propsData.trafficLights || [])
+    .filter(finiteRow)
+    .map((row) => {
+      const yaw = Math.floor(hash2D(row[0], row[1]) * 4) * (Math.PI * 0.5);
+      return [row[0] + Math.cos(yaw) * 8.5, row[1] + Math.sin(yaw) * 8.5, yaw];
+    })
+    .filter((r) => finiteRow(r) && isClearOfSpawns(r[0], r[1], 24))
+    .map((row) => ({
+      x: row[0],
+      z: row[1],
+      yaw: row[2],
+      scale: 1,
+    }));
   const streetTreePlacements = [];
   const shadeTreePlacements = [];
   for (const row of propsData.trees || []) {
@@ -1431,7 +1365,6 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     const headOffset = findLampHeadOffset(streetlightModel);
     lampBulbMesh = new THREE.InstancedMesh(bulbGeo, bulbMat, streetlightPlacements.length);
     lampBulbMesh.name = 'streetlight_bulbs';
-    lampBulbMesh.frustumCulled = false;
 
     const haloMat = new THREE.MeshBasicMaterial({
       color: 0xffcb82,
@@ -1443,31 +1376,33 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     });
     const lampHaloMesh = new THREE.InstancedMesh(haloGeo, haloMat, streetlightPlacements.length);
     lampHaloMesh.name = 'streetlight_halos';
-    lampHaloMesh.frustumCulled = false;
 
     const m = new THREE.Matrix4();
     const rot = new THREE.Quaternion();
     const yAxis = new THREE.Vector3(0, 1, 0);
     const unitScale = new THREE.Vector3(1, 1, 1);
     const localHead = new THREE.Vector3();
+    const lampPos = new THREE.Vector3();
     for (let i = 0; i < streetlightPlacements.length; i++) {
       const sp = streetlightPlacements[i];
       rot.setFromAxisAngle(yAxis, sp.yaw);
       localHead.copy(headOffset).applyQuaternion(rot);
-      m.compose(
-        new THREE.Vector3(sp.x + localHead.x, localHead.y, sp.z + localHead.z),
-        rot,
-        unitScale,
-      );
+      lampPos.set(sp.x + localHead.x, localHead.y, sp.z + localHead.z);
+      m.compose(lampPos, rot, unitScale);
       lampBulbMesh.setMatrixAt(i, m);
       lampHaloMesh.setMatrixAt(i, m);
     }
     lampBulbMesh.instanceMatrix.needsUpdate = true;
+    lampBulbMesh.computeBoundingSphere();
+    lampBulbMesh.frustumCulled = true;
     lampHaloMesh.visible = false;
     lampHaloMesh.instanceMatrix.needsUpdate = true;
+    lampHaloMesh.computeBoundingSphere();
+    lampHaloMesh.frustumCulled = true;
     propsGroup.add(lampBulbMesh);
+    propsGroup.add(lampHaloMesh);
     propGroups.lampBulbs = [lampBulbMesh];
-    propGroups.lampHalos = [];
+    propGroups.lampHalos = [lampHaloMesh];
   }
 
   // --- Times Square / Broadway / Wall St Street-Level Storefronts & Clutter ---
@@ -1618,6 +1553,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       }
     }
   }
+  let crosswalkMat = null;
   if (crosswalkMats.length > 0) {
     const stripeGeo = new THREE.PlaneGeometry(0.56, 3.15);
     stripeGeo.rotateX(-Math.PI / 2);
@@ -1629,10 +1565,10 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       polygonOffsetFactor: -6,
       polygonOffsetUnits: -6,
     });
+    crosswalkMat = stripeMat;
     const crosswalkInst = new THREE.InstancedMesh(stripeGeo, stripeMat, crosswalkMats.length);
     crosswalkInst.name = 'nyc_crosswalks';
     crosswalkInst.receiveShadow = true;
-    crosswalkInst.frustumCulled = false;
     const cm = new THREE.Matrix4();
     const cRot = new THREE.Quaternion();
     const cPos = new THREE.Vector3();
@@ -1646,6 +1582,8 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       crosswalkInst.setMatrixAt(i, cm);
     }
     crosswalkInst.instanceMatrix.needsUpdate = true;
+    crosswalkInst.computeBoundingSphere();
+    crosswalkInst.frustumCulled = true;
     propsGroup.add(crosswalkInst);
     propGroups.crosswalks = [crosswalkInst];
   }
@@ -1667,6 +1605,8 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     [425.0, -1144.0],
   ];
   const UMBRELLA_COLORS = [0xe84a43, 0x1fb5ad, 0xf7c631, 0x27a85e, 0x2563eb];
+  let umbrellaCanopyMat = null;
+  let umbrellaTex = null;
   if (CAFE_UMBRELLA_SPOTS.length > 0) {
     // Crisp ribbed shading texture so tinted canopies read like sunlit fabric umbrellas
     const uCan = document.createElement('canvas');
@@ -1681,6 +1621,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     }
     const uTex = new THREE.CanvasTexture(uCan);
     uTex.colorSpace = THREE.SRGBColorSpace;
+    umbrellaTex = uTex;
 
     const uCount = CAFE_UMBRELLA_SPOTS.length;
     const poleGeo = new THREE.CylinderGeometry(0.04, 0.045, 2.40, 6);
@@ -1697,6 +1638,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.48, metalness: 0.55 });
     const tableMat = new THREE.MeshStandardMaterial({ color: 0xf8f6f0, roughness: 0.45, metalness: 0.08 });
     const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: uTex, roughness: 0.72, metalness: 0.02, side: THREE.DoubleSide });
+    umbrellaCanopyMat = canopyMat;
     const valanceMat = new THREE.MeshStandardMaterial({ color: 0xfffdf8, roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide });
     const stoolMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.25 });
 
@@ -1711,7 +1653,6 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     valanceInst.name = 'cafe_valances';
     stoolInst.name = 'cafe_stools';
     for (const im of [poleInst, tableInst, canopyInst, valanceInst, stoolInst]) {
-      im.frustumCulled = false;
       im.receiveShadow = true;
     }
     canopyInst.castShadow = true;
@@ -1747,6 +1688,8 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     }
     for (const im of [poleInst, tableInst, canopyInst, valanceInst, stoolInst]) {
       im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.frustumCulled = true;
     }
     if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
     propsGroup.add(poleInst, tableInst, canopyInst, valanceInst, stoolInst);
@@ -1754,7 +1697,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   }
 
   // --- Real Manhattan Venue Storefront Awnings, Sign Totems & Floating POI Badges ---
-  const venuesGroup = new THREE.Group();
+  venuesGroup = new THREE.Group();
   venuesGroup.name = 'manhattan_venues';
   scene.add(venuesGroup);
 
@@ -1809,15 +1752,19 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   const totemVenues = placedVenues.filter((v) => !signboardIds.has(v.id));
   const signboardMats = [];
 
+  let venueAwningMat = null;
+  let totemSignMat = null;
+  const signboardTextures = [];
   if (placedVenues.length > 0) {
     const awningMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0.08 });
+    venueAwningMat = awningMat;
     const awningInst = new THREE.InstancedMesh(awningGeo, awningMat, placedVenues.length);
-    awningInst.frustumCulled = false;
 
     const m = new THREE.Matrix4();
     const rot = new THREE.Quaternion();
     const yAxis = new THREE.Vector3(0, 1, 0);
     const unit = new THREE.Vector3(1, 1, 1);
+    const tmpPos = new THREE.Vector3();
     const tmpCol = new THREE.Color();
 
     for (let i = 0; i < placedVenues.length; i++) {
@@ -1826,7 +1773,8 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       const vz = v.sidewalkZ ?? v.z;
       const yaw = Math.floor(hash2D(vx, vz) * 4) * (Math.PI * 0.5);
       rot.setFromAxisAngle(yAxis, yaw);
-      m.compose(new THREE.Vector3(vx, 3.35, vz), rot, unit);
+      tmpPos.set(vx, 3.35, vz);
+      m.compose(tmpPos, rot, unit);
       awningInst.setMatrixAt(i, m);
 
       const hex = VENUE_TYPE_COLOR[v.type] || 0x3b82f6;
@@ -1835,23 +1783,25 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     }
     awningInst.instanceMatrix.needsUpdate = true;
     if (awningInst.instanceColor) awningInst.instanceColor.needsUpdate = true;
+    awningInst.computeBoundingSphere();
+    awningInst.frustumCulled = true;
     venuesGroup.add(awningInst);
 
     // Generic colored totem poles/signs only for venues without a dedicated 3D text signboard
     if (totemVenues.length > 0) {
       const postMat = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.5, metalness: 0.5 });
       const signMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.12 });
+      totemSignMat = signMat;
       const postInst = new THREE.InstancedMesh(totemPostGeo, postMat, totemVenues.length);
       const signInst = new THREE.InstancedMesh(totemSignGeo, signMat, totemVenues.length);
-      postInst.frustumCulled = false;
-      signInst.frustumCulled = false;
       for (let i = 0; i < totemVenues.length; i++) {
         const v = totemVenues[i];
         const vx = v.sidewalkX ?? v.x;
         const vz = v.sidewalkZ ?? v.z;
         const yaw = Math.floor(hash2D(vx, vz) * 4) * (Math.PI * 0.5);
         rot.setFromAxisAngle(yAxis, yaw);
-        m.compose(new THREE.Vector3(vx, 0.30, vz), rot, unit);
+        tmpPos.set(vx, 0.30, vz);
+        m.compose(tmpPos, rot, unit);
         postInst.setMatrixAt(i, m);
         signInst.setMatrixAt(i, m);
         tmpCol.setHex(VENUE_TYPE_COLOR[v.type] || 0x3b82f6);
@@ -1860,6 +1810,10 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       postInst.instanceMatrix.needsUpdate = true;
       signInst.instanceMatrix.needsUpdate = true;
       if (signInst.instanceColor) signInst.instanceColor.needsUpdate = true;
+      postInst.computeBoundingSphere();
+      postInst.frustumCulled = true;
+      signInst.computeBoundingSphere();
+      signInst.frustumCulled = true;
       venuesGroup.add(postInst, signInst);
     }
   }
@@ -1876,13 +1830,12 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x162033, roughness: 0.45, metalness: 0.65 });
     const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, signboardVenues.length);
     const sPostInst = new THREE.InstancedMesh(sPostGeo, frameMat, signboardVenues.length);
-    frameInst.frustumCulled = false;
-    sPostInst.frustumCulled = false;
 
     const fm = new THREE.Matrix4();
     const fRot = new THREE.Quaternion();
     const yAxis = new THREE.Vector3(0, 1, 0);
     const unit = new THREE.Vector3(1, 1, 1);
+    const fPos = new THREE.Vector3();
 
     for (let i = 0; i < signboardVenues.length; i++) {
       const v = signboardVenues[i];
@@ -1895,9 +1848,11 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
         : Math.floor(hash2D(vx, vz) * 4) * (Math.PI * 0.5);
 
       fRot.setFromAxisAngle(yAxis, yaw);
-      fm.compose(new THREE.Vector3(vx, boardCenterY, vz), fRot, unit);
+      fPos.set(vx, boardCenterY, vz);
+      fm.compose(fPos, fRot, unit);
       frameInst.setMatrixAt(i, fm);
-      fm.compose(new THREE.Vector3(vx, 0.30, vz), fRot, unit);
+      fPos.set(vx, 0.30, vz);
+      fm.compose(fPos, fRot, unit);
       sPostInst.setMatrixAt(i, fm);
 
       const accentHex = v.color || '#3b82f6';
@@ -1939,6 +1894,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = anisotropy;
+      signboardTextures.push(tex);
 
       const faceMat = new THREE.MeshStandardMaterial({
         map: tex,
@@ -1963,6 +1919,10 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     }
     frameInst.instanceMatrix.needsUpdate = true;
     sPostInst.instanceMatrix.needsUpdate = true;
+    frameInst.computeBoundingSphere();
+    frameInst.frustumCulled = true;
+    sPostInst.computeBoundingSphere();
+    sPostInst.frustumCulled = true;
     venuesGroup.add(frameInst, sPostInst);
   }
 
@@ -1973,47 +1933,121 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     const el = document.createElement('div');
     el.className = 'venue-pill';
     el.style.display = 'none';
+    el.style.left = '0px';
+    el.style.top = '0px';
+    el.style.willChange = 'transform';
     const tag = document.createElement('span');
     tag.className = 'v-tag';
     const nm = document.createElement('span');
     nm.className = 'v-name';
     el.append(tag, nm);
     venueLabelContainer.appendChild(el);
-    venueBadges.push({ el, tag, nm });
+    venueBadges.push({
+      el,
+      tag,
+      nm,
+      x: -1,
+      y: -1,
+      op: '',
+      disp: 'none',
+      txt: '',
+      tagTxt: '',
+      col: '',
+      border: '',
+      shadow: '',
+    });
   }
   const _venueProj = new THREE.Vector3();
+  const _nearVenues = [];
+  const _nearPool = [];
+  const _placedRects = [];
+  const _rectPool = [];
+  const _lastCamPos = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const _lastCamQuat = new THREE.Quaternion();
+  let _lastVenueUpdateAt = 0;
+  let _lastVenueEnabled = false;
+  let _lastVenueBoost = false;
+  let _lastVenueCat = null;
+  let _lastVenueW = 0;
+  let _lastVenueH = 0;
+
+  function hideAllVenueBadges() {
+    for (let i = 0; i < MAX_VENUE_BADGES; i++) {
+      const b = venueBadges[i];
+      if (b.disp !== 'none') {
+        b.disp = 'none';
+        b.el.style.display = 'none';
+      }
+    }
+  }
 
   function updateVenueLabels(camera, width, height, enabled = true, boostMode = false, highlightCategory = null) {
     if (!enabled || !camera || !placedVenues.length) {
-      for (const b of venueBadges) b.el.style.display = 'none';
+      if (_lastVenueEnabled || !enabled) hideAllVenueBadges();
+      _lastVenueEnabled = false;
       return;
     }
+
+    const now = performance.now();
+    const stateChanged =
+      !_lastVenueEnabled ||
+      boostMode !== _lastVenueBoost ||
+      highlightCategory !== _lastVenueCat ||
+      width !== _lastVenueW ||
+      height !== _lastVenueH;
+    const camMovedSq = _lastCamPos.distanceToSquared(camera.position);
+    const camDot = Math.abs(_lastCamQuat.dot(camera.quaternion));
+    if (!stateChanged && now - _lastVenueUpdateAt < 100 && camMovedSq < 100 && camDot > 0.98) {
+      return;
+    }
+    _lastVenueUpdateAt = now;
+    _lastVenueEnabled = true;
+    _lastVenueBoost = boostMode;
+    _lastVenueCat = highlightCategory;
+    _lastVenueW = width;
+    _lastVenueH = height;
+    _lastCamPos.copy(camera.position);
+    _lastCamQuat.copy(camera.quaternion);
+
     const cx = camera.position.x;
     const cz = camera.position.z;
     const maxRange = boostMode ? 280 : 210;
     const maxD2 = maxRange * maxRange;
-    const near = [];
+    _nearVenues.length = 0;
     for (let i = 0; i < placedVenues.length; i++) {
       const v = placedVenues[i];
       const vx = v.sidewalkX ?? v.x;
       const vz = v.sidewalkZ ?? v.z;
-      const d2 = (vx - cx) * (vx - cx) + (vz - cz) * (vz - cz);
-      if (d2 <= maxD2) near.push({ v, vx, vz, d2 });
+      const dx = vx - cx;
+      const dz = vz - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= maxD2) {
+        const idx = _nearVenues.length;
+        let rec = _nearPool[idx];
+        if (!rec) {
+          rec = { v: null, vx: 0, vz: 0, d2: 0, score: 0 };
+          _nearPool[idx] = rec;
+        }
+        rec.v = v;
+        rec.vx = vx;
+        rec.vz = vz;
+        rec.d2 = d2;
+        rec.score = d2 - (v.source === 'curated' ? 1800 : 0) - (highlightCategory && v.type === highlightCategory ? 9000 : 0);
+        _nearVenues.push(rec);
+      }
     }
-    near.sort((a, b) => {
-      const aScore = a.d2 - (a.v.source === 'curated' ? 1800 : 0) - (highlightCategory && a.v.type === highlightCategory ? 9000 : 0);
-      const bScore = b.d2 - (b.v.source === 'curated' ? 1800 : 0) - (highlightCategory && b.v.type === highlightCategory ? 9000 : 0);
-      return aScore - bScore;
-    });
+    _nearVenues.sort((a, b) => a.score - b.score);
 
-    const placedRects = [];
+    _placedRects.length = 0;
     const padX = 6;
     const padY = 4;
     const pillH = 24;
+    const fadeStart = boostMode ? 120 : 85;
+    const fadeSpan = Math.max(1, maxRange - fadeStart);
     let shown = 0;
 
-    for (let i = 0; i < near.length && shown < MAX_VENUE_BADGES; i++) {
-      const { v, vx, vz, d2 } = near[i];
+    for (let i = 0; i < _nearVenues.length && shown < MAX_VENUE_BADGES; i++) {
+      const { v, vx, vz, d2 } = _nearVenues[i];
       _venueProj.set(vx, 6.2, vz).project(camera);
       if (_venueProj.z < -1 || _venueProj.z > 1) continue;
       const sx = (_venueProj.x * 0.5 + 0.5) * width;
@@ -2039,38 +2073,82 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
 
       // Screen-space AABB collision culling against already placed badges
       let overlaps = false;
-      for (let j = 0; j < placedRects.length; j++) {
-        const r = placedRects[j];
+      for (let j = 0; j < _placedRects.length; j++) {
+        const r = _placedRects[j];
         if (!(x1 < r.x0 || x0 > r.x1 || y1 < r.y0 || y0 > r.y1)) {
           overlaps = true;
           break;
         }
       }
       if (overlaps) continue;
-      placedRects.push({ x0, x1, y0, y1 });
+      const rIdx = _placedRects.length;
+      let rect = _rectPool[rIdx];
+      if (!rect) {
+        rect = { x0: 0, x1: 0, y0: 0, y1: 0 };
+        _rectPool[rIdx] = rect;
+      }
+      rect.x0 = x0;
+      rect.x1 = x1;
+      rect.y0 = y0;
+      rect.y1 = y1;
+      _placedRects.push(rect);
 
       const b = venueBadges[shown++];
       const isMatch = Boolean(highlightCategory && v.type === highlightCategory);
       const col = v.color || '#3b82f6';
-      b.tag.textContent = v.badge || String(v.type || 'SHOP').toUpperCase();
-      b.tag.style.background = boostMode ? '#0284c7' : col;
-      b.nm.textContent = labelText;
-      b.el.style.borderColor = boostMode || isMatch ? '#40d9ff' : col;
-      b.el.style.boxShadow = boostMode || isMatch
+      const tagTxt = v.badge || String(v.type || 'SHOP').toUpperCase();
+      const tagBg = boostMode ? '#0284c7' : col;
+      const borderCol = boostMode || isMatch ? '#40d9ff' : col;
+      const shadowVal = boostMode || isMatch
         ? '0 0 14px rgba(64, 217, 255, 0.48)'
         : '0 4px 14px rgba(0, 0, 0, 0.26)';
-      b.el.style.left = `${Math.round(sx)}px`;
-      b.el.style.top = `${Math.round(sy)}px`;
+      const rx = Math.round(sx);
+      const ry = Math.round(sy);
       const dist = Math.sqrt(d2);
-      const fadeStart = boostMode ? 120 : 85;
-      const fadeSpan = Math.max(1, maxRange - fadeStart);
-      b.el.style.opacity = dist < fadeStart
+      const opVal = dist < fadeStart
         ? (boostMode || isMatch ? '0.99' : '0.96')
         : String(Math.max(0.45, 1 - (dist - fadeStart) / fadeSpan).toFixed(2));
-      b.el.style.display = 'flex';
+
+      if (b.tagTxt !== tagTxt) {
+        b.tagTxt = tagTxt;
+        b.tag.textContent = tagTxt;
+      }
+      if (b.col !== tagBg) {
+        b.col = tagBg;
+        b.tag.style.background = tagBg;
+      }
+      if (b.txt !== labelText) {
+        b.txt = labelText;
+        b.nm.textContent = labelText;
+      }
+      if (b.border !== borderCol) {
+        b.border = borderCol;
+        b.el.style.borderColor = borderCol;
+      }
+      if (b.shadow !== shadowVal) {
+        b.shadow = shadowVal;
+        b.el.style.boxShadow = shadowVal;
+      }
+      if (b.x !== rx || b.y !== ry) {
+        b.x = rx;
+        b.y = ry;
+        b.el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+      }
+      if (b.op !== opVal) {
+        b.op = opVal;
+        b.el.style.opacity = opVal;
+      }
+      if (b.disp !== 'flex') {
+        b.disp = 'flex';
+        b.el.style.display = 'flex';
+      }
     }
     for (let i = shown; i < MAX_VENUE_BADGES; i++) {
-      venueBadges[i].el.style.display = 'none';
+      const b = venueBadges[i];
+      if (b.disp !== 'none') {
+        b.disp = 'none';
+        b.el.style.display = 'none';
+      }
     }
   }
 
@@ -2155,10 +2233,25 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     parkMaterial.color.setHex(preset.parkColor || 0x6d9c6b);
     roofMaterial.color.setHex(preset.roofColor || 0x32394a);
     bulbMat.emissiveIntensity = preset.lampBulb;
+    if (crosswalkMat) {
+      crosswalkMat.color.setHex(key === 'night' ? 0x9aa2b0 : key === 'dusk' ? 0xc8ced8 : 0xf4f7fb);
+    }
+    if (umbrellaCanopyMat) {
+      umbrellaCanopyMat.color.setHex(key === 'night' ? 0x8c93a2 : key === 'dusk' ? 0xd0d4dc : 0xffffff);
+    }
+    if (venueAwningMat) {
+      venueAwningMat.color.setHex(key === 'night' ? 0x8c93a2 : key === 'dusk' ? 0xd0d4dc : 0xffffff);
+    }
+    if (totemSignMat) {
+      totemSignMat.color.setHex(key === 'night' ? 0xa4abbc : key === 'dusk' ? 0xd8dce4 : 0xffffff);
+    }
     if (lampHaloMesh && lampHaloMat) {
       lampHaloMesh.visible = key !== 'day';
       lampHaloMat.opacity = key === 'night' ? 0.11 : key === 'dusk' ? 0.065 : 0.0;
     }
+
+    lastSnapX = Infinity;
+    lastSnapZ = Infinity;
 
     if (renderer) {
       renderer.toneMappingExposure = preset.exposure;
@@ -2167,19 +2260,23 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     return key;
   }
 
+  // --- Per-frame World Update (water flow, sky follow, shadow follow, chunk culling) ---
+  let elapsed = 0;
+  let cullTimer = 0;
+  let lastSnapX = Infinity;
+  let lastSnapZ = Infinity;
+  const sunOffset = new THREE.Vector3();
+
   // Apply bright sunny Free-City daytime immediately!
   setTimeOfDay('day');
 
   // --- Spatial Hash Building Collider ---
   const resolveCircle = createColliderResolver(colliders);
 
-  // --- Per-frame World Update (water flow, sky follow, shadow follow, chunk culling) ---
-  let elapsed = 0;
-  let cullTimer = 0;
-  const sunOffset = new THREE.Vector3();
-
   function update(dt = 0.016, focusX = 0, focusZ = 0) {
     elapsed += dt;
+    lastFocusX = focusX;
+    lastFocusZ = focusZ;
 
     if (water.material?.uniforms?.time) {
       water.material.uniforms.time.value += dt * 0.42;
@@ -2190,9 +2287,13 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     // Keep shadow frustum anchored near player (snapped to 4m grid to prevent shimmer)
     const snapX = Math.round(focusX / 4) * 4;
     const snapZ = Math.round(focusZ / 4) * 4;
-    sunOffset.copy(TIME_PRESETS[currentTimeOfDay].sunDir).multiplyScalar(420);
-    sun.target.position.set(snapX, 0, snapZ);
-    sun.position.set(snapX + sunOffset.x, sunOffset.y, snapZ + sunOffset.z);
+    if (snapX !== lastSnapX || snapZ !== lastSnapZ) {
+      lastSnapX = snapX;
+      lastSnapZ = snapZ;
+      sunOffset.copy(TIME_PRESETS[currentTimeOfDay].sunDir).multiplyScalar(420);
+      sun.target.position.set(snapX, 0, snapZ);
+      sun.position.set(snapX + sunOffset.x, sunOffset.y, snapZ + sunOffset.z);
+    }
 
     // Throttle distance-culling checks to ~4 Hz
     cullTimer += dt;
@@ -2205,6 +2306,92 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
         rec.object.visible = dx * dx + dz * dz <= CULL_RADIUS_SQ;
       }
     }
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+
+    try {
+      venueLabelContainer.remove();
+    } catch {
+      // ignore DOM errors
+    }
+
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    const disposeObjectTree = (root) => {
+      if (!root) return;
+      root.traverse((obj) => {
+        if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+          disposedGeos.add(obj.geometry);
+          obj.geometry.dispose?.();
+        }
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && !disposedMats.has(m)) {
+            disposedMats.add(m);
+            m.map?.dispose?.();
+            m.emissiveMap?.dispose?.();
+            m.roughnessMap?.dispose?.();
+            m.normalMap?.dispose?.();
+            m.dispose?.();
+          }
+        }
+      });
+      scene.remove(root);
+    };
+
+    disposeObjectTree(cityGroup);
+    disposeObjectTree(landmarksGroup);
+    disposeObjectTree(propsGroup);
+    disposeObjectTree(venuesGroup);
+    disposeObjectTree(landMesh);
+    disposeObjectTree(underlay);
+
+    if (water) {
+      try {
+        water.onBeforeRender = () => {};
+        water.geometry?.dispose?.();
+        if (typeof water.dispose === 'function') {
+          water.dispose();
+        } else {
+          water.material?.uniforms?.mirrorSampler?.value?.dispose?.();
+          water.material?.dispose?.();
+        }
+        scene.remove(water);
+      } catch {
+        // ignore water dispose errors
+      }
+    }
+
+    skyMesh.geometry?.dispose?.();
+    skyMaterial.dispose?.();
+    scene.remove(skyMesh);
+
+    scene.remove(sun);
+    scene.remove(sun.target);
+    scene.remove(hemi);
+    scene.remove(fill);
+
+    for (const tex of [
+      asphaltColor, asphaltNormal,
+      sidewalkColor, sidewalkNormal,
+      grassColor, grassNormal,
+      brickNormal,
+      wallTex.map, wallTex.emissiveMap, wallTex.roughnessMap,
+      waterNormals,
+      umbrellaTex,
+      ...signboardTextures,
+    ]) {
+      tex?.dispose?.();
+    }
+
+    for (const rt of envCache.values()) {
+      rt?.dispose?.();
+    }
+    envCache.clear();
+    pmremGenerator.dispose?.();
   }
 
   report(0.95, 'Manhattan online — igniting Times Square…');
@@ -2229,6 +2416,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     getTimeOfDay: () => currentTimeOfDay,
     setTimeOfDay,
     update,
+    dispose,
     resolveCircle,
     getGroundY: () => 0.30,
   };

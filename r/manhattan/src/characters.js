@@ -86,11 +86,8 @@ function normBoneKey(name) {
 }
 
 function moodColor(mood, fallback) {
-  const key = String(mood || '').toLowerCase();
-  for (const [k, col] of Object.entries(MOOD_COLORS)) {
-    if (key.includes(k)) return col;
-  }
-  return fallback || '#5ef2df';
+  const key = String(mood || '').trim().toLowerCase();
+  return MOOD_COLORS[key] || fallback || '#5ef2df';
 }
 
 function quatAxis(axis, angle) {
@@ -325,7 +322,7 @@ function extractClipsByName(animations) {
   return { idle: idle || walk || run, walk: walk || idle || run, run: run || walk || idle };
 }
 
-function createCapsuleHumanoid(accentHex = '#5ef2df', coatHex = '#1f293b') {
+function createCapsuleHumanoid(accentHex = '#5ef2df', coatHex = '#1f293b', castShadow = true) {
   const group = new THREE.Group();
   const bodyMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(coatHex), roughness: 0.58, metalness: 0.12 });
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6b89c, roughness: 0.72 });
@@ -343,7 +340,7 @@ function createCapsuleHumanoid(accentHex = '#5ef2df', coatHex = '#1f293b') {
 
   const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.36, 6, 12), bodyMat);
   torso.position.y = 0.32;
-  torso.castShadow = true;
+  torso.castShadow = castShadow;
   hips.add(torso);
 
   const sash = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.21, 0.09, 12), accentMat);
@@ -352,7 +349,7 @@ function createCapsuleHumanoid(accentHex = '#5ef2df', coatHex = '#1f293b') {
 
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), skinMat);
   head.position.y = 0.74;
-  head.castShadow = true;
+  head.castShadow = castShadow;
   hips.add(head);
 
   const visor = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.08), accentMat);
@@ -412,10 +409,17 @@ export class CharacterSystem {
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
     });
     this._ringGeo = new THREE.RingGeometry(0.62, 0.78, 32);
     this._ringGeo.rotateX(-Math.PI / 2);
+
+    this._frustum = new THREE.Frustum();
+    this._projScreenMatrix = new THREE.Matrix4();
+    this._cullSphere = new THREE.Sphere();
+    this._hasFrustum = false;
+    this._nearPeds = [];
 
     this.player = {
       x: 0,
@@ -446,33 +450,45 @@ export class CharacterSystem {
     this._dqnOnline = false;
     this._dqnSummary = null;
     this._dqnAgents = new Map();
+    this._optimisticEdits = new Map();
     this._dqnPollTimer = 0;
-    this._dqnPollBusy = false;
+    this._dqnBackoff = 2.2;
+    this._dqnInFlight = null;
     this._citizenLabelEls = [];
   }
 
-  async pollDqnWorld() {
-    if (this._dqnPollBusy) return;
-    this._dqnPollBusy = true;
-    try {
-      const r = await fetch('/world-state', { cache: 'no-store' });
-      if (!r.ok) {
+  pollDqnWorld() {
+    if (this._dqnInFlight) return this._dqnInFlight;
+    const req = (async () => {
+      try {
+        const r = await fetch('/world-state', { cache: 'no-store' });
+        if (!r.ok) {
+          this._dqnOnline = false;
+          this._dqnBackoff = Math.min(15.0, this._dqnBackoff * 2);
+          return;
+        }
+        const data = await r.json();
+        if (data && data.ok && Array.isArray(data.agents)) {
+          this._dqnBackoff = 2.2;
+          this.applyDqnSnapshot(data);
+        } else {
+          this._dqnOnline = false;
+          this._dqnBackoff = Math.min(15.0, this._dqnBackoff * 2);
+        }
+      } catch {
         this._dqnOnline = false;
-        return;
+        this._dqnBackoff = Math.min(15.0, this._dqnBackoff * 2);
+      } finally {
+        this._dqnInFlight = null;
       }
-      const data = await r.json();
-      if (data && data.ok && Array.isArray(data.agents)) {
-        this.applyDqnSnapshot(data);
-      }
-    } catch {
-      this._dqnOnline = false;
-    } finally {
-      this._dqnPollBusy = false;
-    }
+    })();
+    this._dqnInFlight = req;
+    return req;
   }
 
   applyDqnSnapshot(data) {
     this._dqnOnline = true;
+    const incomingTick = Number.isFinite(data.tick) ? data.tick : 0;
     this._dqnSummary = {
       alive: data.alive,
       totalAgents: data.totalAgents,
@@ -488,8 +504,17 @@ export class CharacterSystem {
       engine: data.engine || 'numpy-dqn',
       venueCount: data.venueCount || 0,
     };
-    this._dqnAgents.clear();
+    // Merge snapshots instead of .clear() so recent optimistic updateCitizenFromAction edits survive.
+    const now = Date.now();
     for (const ag of data.agents) {
+      if (!ag || !ag.id) continue;
+      const opt = this._optimisticEdits.get(ag.id);
+      if (opt) {
+        if (now - opt.time < 6000 && incomingTick <= opt.tick) {
+          continue;
+        }
+        this._optimisticEdits.delete(ag.id);
+      }
       this._dqnAgents.set(ag.id, ag);
     }
     for (const npc of this.npcs) {
@@ -510,6 +535,10 @@ export class CharacterSystem {
 
   updateCitizenFromAction(agentRec) {
     if (!agentRec || !agentRec.id) return;
+    this._optimisticEdits.set(agentRec.id, {
+      time: Date.now(),
+      tick: Number.isFinite(this._dqnSummary?.tick) ? this._dqnSummary.tick : 0,
+    });
     this._dqnAgents.set(agentRec.id, agentRec);
     const npc = this.npcs.find((n) => n.id === agentRec.id);
     if (npc) npc.dqn = agentRec;
@@ -570,10 +599,17 @@ export class CharacterSystem {
         return { x: res[0], z: res[1] };
       }
       if (res && typeof res === 'object' && Number.isFinite(res.x) && Number.isFinite(res.z)) {
-        return { x: res.x, z: res.z };
+        return { x: res.x, z: res.z, nx: res.nx, nz: res.nz };
       }
     }
     return { x, z };
+  }
+
+  _isInView(x, y, z, radius = 2.4) {
+    if (!this._hasFrustum) return true;
+    this._cullSphere.center.set(x, y + 0.9, z);
+    this._cullSphere.radius = radius;
+    return this._frustum.intersectsSphere(this._cullSphere);
   }
 
   _loadTemplate(url) {
@@ -645,11 +681,8 @@ export class CharacterSystem {
     return null;
   }
 
-  _instantiateCharacter(template, targetHeight, fallbackAccent, fallbackCoat, ringColor = null) {
+  _instantiateCharacter(template, targetHeight, fallbackAccent, fallbackCoat, ringColor = null, castShadow = true) {
     const outer = new THREE.Group();
-    this._shadowMat.polygonOffset = true;
-    this._shadowMat.polygonOffsetFactor = -5;
-    this._shadowMat.polygonOffsetUnits = -5;
     const shadow = new THREE.Mesh(this._shadowGeo, this._shadowMat);
     shadow.position.y = 0.05;
     shadow.renderOrder = 1;
@@ -677,6 +710,12 @@ export class CharacterSystem {
 
     if (template) {
       model = SkeletonUtils.clone(template.scene);
+      model.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.castShadow = castShadow;
+          obj.receiveShadow = true;
+        }
+      });
       const scale = targetHeight / template.rawHeight;
       model.scale.setScalar(scale);
       model.updateMatrixWorld(true);
@@ -709,7 +748,7 @@ export class CharacterSystem {
         }
       }
     } else {
-      model = createCapsuleHumanoid(fallbackAccent, fallbackCoat);
+      model = createCapsuleHumanoid(fallbackAccent, fallbackCoat, castShadow);
       const s = targetHeight / 1.82;
       model.scale.setScalar(s);
       fallbackParts = model.userData.fallbackParts || null;
@@ -725,6 +764,7 @@ export class CharacterSystem {
       mixer,
       actions,
       animState: actions.idle ? 'idle' : '',
+      pendingAnimDt: 0,
       isProcedural,
       fallbackParts,
       height: targetHeight,
@@ -895,6 +935,8 @@ export class CharacterSystem {
     const el = document.createElement('div');
     el.className = 'npc-pill';
     el.style.display = 'none';
+    el.style.left = '0px';
+    el.style.top = '0px';
     el.style.alignItems = 'center';
     el.style.gap = '6px';
     el.style.borderColor = `${npc.color}88`;
@@ -931,11 +973,38 @@ export class CharacterSystem {
   }
 
   _clearPrevious() {
+    if (this.player?.mixer) {
+      this.player.mixer.stopAllAction();
+      this.player.mixer.uncacheRoot(this.player.model || this.player.mesh);
+      this.player.mixer = null;
+    }
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      if (npc.ring?.material) {
+        npc.ring.material.dispose();
+        npc.ring.material = null;
+      }
+      if (npc.mixer) {
+        npc.mixer.stopAllAction();
+        npc.mixer.uncacheRoot(npc.model || npc.mesh);
+        npc.mixer = null;
+      }
+    }
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i];
+      if (ped.mixer) {
+        ped.mixer.stopAllAction();
+        ped.mixer.uncacheRoot(ped.model || ped.mesh);
+        ped.mixer = null;
+      }
+    }
     while (this.rootGroup.children.length) {
       this.rootGroup.remove(this.rootGroup.children[0]);
     }
     this.npcs = [];
     this.pedestrians = [];
+    this._citizenLabelEls = [];
+    this._nearPeds.length = 0;
     if (this._labelContainer) {
       this._labelContainer.innerHTML = '';
     }
@@ -996,6 +1065,10 @@ export class CharacterSystem {
         labelEl: null,
         _labelDot: null,
         _labelText: null,
+        _labelCache: { disp: 'none', x: -9999, y: -9999, op: '', mc: '', txt: '', txtDisp: 'none', txtCol: '' },
+        stuckTimer: 0,
+        venueCooldown: 0,
+        slideSign: i % 2 === 0 ? 1 : -1,
       };
       npc.mesh.position.set(npc.x, npc.y, npc.z);
       npc.mesh.rotation.y = npc.yaw;
@@ -1016,7 +1089,9 @@ export class CharacterSystem {
         tpl,
         height,
         '#c7d9f6',
-        fallbackColors[i % fallbackColors.length]
+        fallbackColors[i % fallbackColors.length],
+        null,
+        false
       );
       if (inst.actions.walk) {
         this._setAnimState(inst, 'walk', 0);
@@ -1042,6 +1117,10 @@ export class CharacterSystem {
       ped.job = 'Resident';
       ped.color = '#40d9ff';
       ped.arrived = false;
+      ped.stuckTimer = 0;
+      ped.venueCooldown = 0;
+      ped.slideSign = i % 2 === 0 ? 1 : -1;
+      ped._camDist2 = Infinity;
       this.rootGroup.add(ped.mesh);
       this.pedestrians.push(ped);
     }
@@ -1053,13 +1132,20 @@ export class CharacterSystem {
         const el = document.createElement('div');
         el.className = 'citizen-pill';
         el.style.display = 'none';
+        el.style.left = '0px';
+        el.style.top = '0px';
         const nm = document.createElement('span');
         nm.className = 'c-name';
         const act = document.createElement('span');
         act.className = 'c-act';
         el.append(nm, act);
         this._labelContainer.appendChild(el);
-        this._citizenLabelEls.push({ el, nm, act });
+        this._citizenLabelEls.push({
+          el,
+          nm,
+          act,
+          cache: { disp: 'none', x: -9999, y: -9999, op: '', nm: '', act: '' },
+        });
       }
     }
 
@@ -1178,6 +1264,59 @@ export class CharacterSystem {
     }
   }
 
+  _stepWithWallSlide(entity, tx, tz, step, radius, dt) {
+    const td = Math.hypot(tx, tz);
+    if (td < 0.001) return { moved: 0, blocked: false };
+    const ux = tx / td;
+    const uz = tz / td;
+    const startX = entity.x;
+    const startZ = entity.z;
+    const next = this._resolveCircle(startX + ux * step, startZ + uz * step, radius);
+    let moved = Math.hypot(next.x - startX, next.z - startZ);
+    let finalX = next.x;
+    let finalZ = next.z;
+    let finalYawX = ux;
+    let finalYawZ = uz;
+
+    if (moved < step * 0.35) {
+      // Slide along facade tangent when blocked by a Manhattan building.
+      let nx = next.nx;
+      let nz = next.nz;
+      if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+        const pDx = next.x - (startX + ux * step);
+        const pDz = next.z - (startZ + uz * step);
+        const pLen = Math.hypot(pDx, pDz);
+        if (pLen > 0.001) {
+          nx = pDx / pLen;
+          nz = pDz / pLen;
+        } else {
+          nx = -uz * (entity.slideSign || 1);
+          nz = ux * (entity.slideSign || 1);
+        }
+      }
+      let sx = -nz;
+      let sz = nx;
+      if (sx * ux + sz * uz < 0) {
+        sx = -sx;
+        sz = -sz;
+      }
+      const alt = this._resolveCircle(startX + sx * step, startZ + sz * step, radius);
+      const altMoved = Math.hypot(alt.x - startX, alt.z - startZ);
+      if (altMoved > moved) {
+        finalX = alt.x;
+        finalZ = alt.z;
+        moved = altMoved;
+        finalYawX = sx;
+        finalYawZ = sz;
+      }
+    }
+
+    entity.x = finalX;
+    entity.z = finalZ;
+    entity.yaw = lerpAngle(entity.yaw, Math.atan2(finalYawX, finalYawZ), 1 - Math.exp(-7 * dt));
+    return { moved, blocked: moved < step * 0.35 };
+  }
+
   _updateNPCs(dt, elapsed, fx, fz) {
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
@@ -1189,6 +1328,11 @@ export class CharacterSystem {
         }
       }
 
+      // Respect KO flag from combat.js: leave mesh transform/visibility/animations untouched while KO'd.
+      if (npc.ko) continue;
+
+      if (npc.venueCooldown > 0) npc.venueCooldown = Math.max(0, npc.venueCooldown - dt);
+
       if (npc.ring) {
         const pulse = 0.94 + Math.sin(elapsed * 2.6 + i * 1.4) * 0.08;
         npc.ring.scale.setScalar(pulse);
@@ -1197,7 +1341,8 @@ export class CharacterSystem {
 
       const dxP = fx - npc.x;
       const dzP = fz - npc.z;
-      const distP = Math.hypot(dxP, dzP);
+      const d2P = dxP * dxP + dzP * dzP;
+      const distP = Math.sqrt(d2P);
       let moving = false;
 
       if (distP < 9.5) {
@@ -1206,36 +1351,68 @@ export class CharacterSystem {
         const faceYaw = Math.atan2(dxP, dzP);
         npc.yaw = lerpAngle(npc.yaw, faceYaw, 1 - Math.exp(-5.0 * dt));
       } else if (distP < 260) {
-        npc.strollTimer -= dt;
-        if (!npc.strolling && npc.strollTimer <= 0) {
-          const ang = Math.random() * Math.PI * 2;
-          const r = 1.6 + Math.random() * 3.8;
-          const tgt = this._resolveCircle(npc.anchorX + Math.cos(ang) * r, npc.anchorZ + Math.sin(ang) * r, 0.55);
-          npc.targetX = tgt.x;
-          npc.targetZ = tgt.z;
-          npc.strolling = true;
-          npc.strollTimer = 4 + Math.random() * 5;
-        }
-        if (npc.strolling) {
-          const tx = npc.targetX - npc.x;
-          const tz = npc.targetZ - npc.z;
+        const tv = npc.dqn?.targetVenue;
+        const hasValidVenue =
+          distP > 18 &&
+          npc.venueCooldown <= 0 &&
+          tv &&
+          Number.isFinite(tv.x) &&
+          Number.isFinite(tv.z) &&
+          ((tv.x - npc.anchorX) ** 2 + (tv.z - npc.anchorZ) ** 2) <= 140 * 140;
+
+        if (hasValidVenue) {
+          npc.strolling = false;
+          const tx = tv.x - npc.x;
+          const tz = tv.z - npc.z;
           const td = Math.hypot(tx, tz);
-          if (td < 0.35 || npc.strollTimer <= 0) {
-            npc.strolling = false;
-            npc.strollTimer = 5 + Math.random() * 7;
+          if (td > 3.2) {
+            const step = Math.min(td, npc.walkSpeed * 0.95 * dt);
+            const res = this._stepWithWallSlide(npc, tx, tz, step, 0.55, dt);
+            if (res.blocked) {
+              npc.stuckTimer = (npc.stuckTimer || 0) + dt;
+              if (npc.stuckTimer > 2.2) {
+                npc.stuckTimer = 0;
+                npc.venueCooldown = 8.0;
+              }
+            } else {
+              npc.stuckTimer = 0;
+              moving = true;
+            }
           } else {
-            const step = Math.min(td, npc.walkSpeed * dt);
-            const next = this._resolveCircle(npc.x + (tx / td) * step, npc.z + (tz / td) * step, 0.55);
-            npc.x = next.x;
-            npc.z = next.z;
-            npc.yaw = lerpAngle(npc.yaw, Math.atan2(tx, tz), 1 - Math.exp(-6 * dt));
-            moving = true;
+            npc.stuckTimer = 0;
           }
-        } else if (distP < 18) {
-          const faceYaw = Math.atan2(dxP, dzP);
-          npc.yaw = lerpAngle(npc.yaw, faceYaw, 1 - Math.exp(-3.0 * dt));
         } else {
-          npc.yaw = lerpAngle(npc.yaw, npc.baseYaw, 1 - Math.exp(-1.5 * dt));
+          npc.strollTimer -= dt;
+          if (!npc.strolling && npc.strollTimer <= 0) {
+            const ang = Math.random() * Math.PI * 2;
+            const r = 1.6 + Math.random() * 3.8;
+            const tgt = this._resolveCircle(npc.anchorX + Math.cos(ang) * r, npc.anchorZ + Math.sin(ang) * r, 0.55);
+            npc.targetX = tgt.x;
+            npc.targetZ = tgt.z;
+            npc.strolling = true;
+            npc.strollTimer = 4 + Math.random() * 5;
+          }
+          if (npc.strolling) {
+            const tx = npc.targetX - npc.x;
+            const tz = npc.targetZ - npc.z;
+            const td = Math.hypot(tx, tz);
+            if (td < 0.35 || npc.strollTimer <= 0) {
+              npc.strolling = false;
+              npc.strollTimer = 5 + Math.random() * 7;
+            } else {
+              const step = Math.min(td, npc.walkSpeed * dt);
+              const next = this._resolveCircle(npc.x + (tx / td) * step, npc.z + (tz / td) * step, 0.55);
+              npc.x = next.x;
+              npc.z = next.z;
+              npc.yaw = lerpAngle(npc.yaw, Math.atan2(tx, tz), 1 - Math.exp(-6 * dt));
+              moving = true;
+            }
+          } else if (distP < 18) {
+            const faceYaw = Math.atan2(dxP, dzP);
+            npc.yaw = lerpAngle(npc.yaw, faceYaw, 1 - Math.exp(-3.0 * dt));
+          } else {
+            npc.yaw = lerpAngle(npc.yaw, npc.baseYaw, 1 - Math.exp(-1.5 * dt));
+          }
         }
       }
 
@@ -1243,20 +1420,26 @@ export class CharacterSystem {
       npc.mesh.position.set(npc.x, npc.y, npc.z);
       npc.mesh.rotation.y = npc.yaw;
 
-      if (distP < 260) {
-        if (npc.mixer) {
-          this._setAnimState(npc, moving ? 'walk' : 'idle', 0.28);
-          if (moving && npc.actions.walk) npc.actions.walk.timeScale = 0.92;
-          npc.mixer.update(dt);
-        } else {
-          this._animateFallback(npc, dt, moving ? 0.85 : 0);
-        }
-        if (npc.isProcedural && !npc.fallbackParts && npc.model) {
-          if (moving) {
-            npc.stridePhase += dt * 5.8;
-            npc.model.position.y = npc.baseY + Math.abs(Math.sin(npc.stridePhase)) * 0.018;
+      npc.pendingAnimDt = Math.min((npc.pendingAnimDt || 0) + dt, 0.5);
+      if (d2P < 260 * 260 && this._isInView(npc.x, npc.y, npc.z, 2.6)) {
+        const shouldStep = d2P <= 4900 || (d2P <= 22500 ? ((this._pedFrame + i) & 1) === 0 : ((this._pedFrame + i) & 3) === 0);
+        if (shouldStep) {
+          const animDt = npc.pendingAnimDt;
+          npc.pendingAnimDt = 0;
+          if (npc.mixer) {
+            this._setAnimState(npc, moving ? 'walk' : 'idle', 0.28);
+            if (moving && npc.actions.walk) npc.actions.walk.timeScale = 0.92;
+            npc.mixer.update(animDt);
           } else {
-            npc.model.position.y = npc.baseY;
+            this._animateFallback(npc, animDt, moving ? 0.85 : 0);
+          }
+          if (npc.isProcedural && !npc.fallbackParts && npc.model) {
+            if (moving) {
+              npc.stridePhase += animDt * 5.8;
+              npc.model.position.y = npc.baseY + Math.abs(Math.sin(npc.stridePhase)) * 0.018;
+            } else {
+              npc.model.position.y = npc.baseY;
+            }
           }
         }
       }
@@ -1269,9 +1452,27 @@ export class CharacterSystem {
 
     for (let i = 0; i < this.pedestrians.length; i++) {
       const ped = this.pedestrians[i];
-      const d2 = (ped.x - fx) ** 2 + (ped.z - fz) ** 2;
+      // Respect KO flag from combat.js: skip movement, recycling, transform, and animations until respawned.
+      if (ped.ko) continue;
 
-      if (ped.dqn?.targetVenue && Number.isFinite(ped.dqn.targetVenue.x) && Number.isFinite(ped.dqn.targetVenue.z)) {
+      if (ped.venueCooldown > 0) ped.venueCooldown = Math.max(0, ped.venueCooldown - dt);
+
+      const dx = ped.x - fx;
+      const dz = ped.z - fz;
+      const d2 = dx * dx + dz * dz;
+
+      // Always recycle distant pedestrians BEFORE the targetVenue branch so none stall far out of bounds.
+      if (d2 > r2Recycle) {
+        ped.stuckTimer = 0;
+        this._placePedOnSidewalk(ped, fx, fz, false);
+        continue;
+      }
+
+      let animState = 'walk';
+      let fallbackAmp = 0.9;
+      let doBob = true;
+
+      if (ped.venueCooldown <= 0 && ped.dqn?.targetVenue && Number.isFinite(ped.dqn.targetVenue.x) && Number.isFinite(ped.dqn.targetVenue.z)) {
         const tv = ped.dqn.targetVenue;
         const tvD2 = (tv.x - fx) ** 2 + (tv.z - fz) ** 2;
         if (tvD2 < 460 * 460) {
@@ -1280,76 +1481,108 @@ export class CharacterSystem {
           const td = Math.hypot(tx, tz);
           if (td > 3.2) {
             const step = Math.min(td, ped.speed * 1.15 * dt);
-            const next = this._resolveCircle(ped.x + (tx / td) * step, ped.z + (tz / td) * step, 0.35);
-            ped.x = next.x;
-            ped.z = next.z;
-            ped.yaw = lerpAngle(ped.yaw, Math.atan2(tx, tz), 1 - Math.exp(-7 * dt));
+            const res = this._stepWithWallSlide(ped, tx, tz, step, 0.35, dt);
             ped.arrived = false;
+            if (res.blocked) {
+              ped.stuckTimer = (ped.stuckTimer || 0) + dt;
+              if (ped.stuckTimer > 1.8) {
+                ped.stuckTimer = 0;
+                ped.venueCooldown = 8.0;
+                if (!ped.lane) {
+                  this._placePedOnSidewalk(ped, fx, fz, false);
+                  continue;
+                }
+              }
+            } else {
+              ped.stuckTimer = 0;
+            }
           } else {
             ped.arrived = true;
+            ped.stuckTimer = 0;
           }
-          ped.y = this._sampleGroundY(ped.x, ped.z);
-          ped.mesh.position.set(ped.x, ped.y, ped.z);
-          ped.mesh.rotation.y = ped.yaw;
-          const dist = Math.sqrt(d2);
-          const shouldStepAnim = dist < 135 || ((this._pedFrame + i) & 1) === 0;
-          if (shouldStepAnim) {
-            const animDt = dist < 135 ? dt : dt * 2;
-            if (ped.mixer) {
-              this._setAnimState(ped, ped.arrived ? 'idle' : 'walk', 0.25);
-              ped.mixer.update(animDt);
-            } else {
-              this._animateFallback(ped, animDt, ped.arrived ? 0 : 0.9);
-            }
-          }
-          continue;
+          animState = ped.arrived ? 'idle' : 'walk';
+          fallbackAmp = ped.arrived ? 0 : 0.9;
+          doBob = false;
+        } else {
+          this._movePedOnSidewalk(ped, dt, fx, fz);
         }
-      }
-
-      if (d2 > r2Recycle) {
-        this._placePedOnSidewalk(ped, fx, fz, false);
-        continue;
-      }
-
-      if (ped.lane) {
-        ped.distAlong += ped.dir * ped.speed * dt;
-        if (ped.distAlong > ped.lane.len - 1.5) {
-          ped.distAlong = ped.lane.len - 1.5;
-          ped.dir = -1;
-        } else if (ped.distAlong < 1.5) {
-          ped.distAlong = 1.5;
-          ped.dir = 1;
-        }
-        const rx = ped.lane.ax + ped.lane.dx * ped.distAlong + ped.lane.nx * ped.sideOffset;
-        const rz = ped.lane.az + ped.lane.dz * ped.distAlong + ped.lane.nz * ped.sideOffset;
-        const next = this._resolveCircle(rx, rz, 0.35);
-        ped.x = next.x;
-        ped.z = next.z;
-        const targetYaw = Math.atan2(ped.lane.dx * ped.dir, ped.lane.dz * ped.dir);
-        ped.yaw = lerpAngle(ped.yaw, targetYaw, 1 - Math.exp(-8 * dt));
       } else {
-        ped.x += Math.sin(ped.yaw) * ped.speed * dt;
-        ped.z += Math.cos(ped.yaw) * ped.speed * dt;
+        this._movePedOnSidewalk(ped, dt, fx, fz);
       }
 
       ped.y = this._sampleGroundY(ped.x, ped.z);
       ped.mesh.position.set(ped.x, ped.y, ped.z);
       ped.mesh.rotation.y = ped.yaw;
 
-      const dist = Math.sqrt(d2);
-      const shouldStepAnim = dist < 135 || ((this._pedFrame + i) & 1) === 0;
-      if (shouldStepAnim) {
-        const animDt = dist < 135 ? dt : dt * 2;
-        if (ped.mixer) {
-          this._setAnimState(ped, 'walk', 0.25);
-          ped.mixer.update(animDt);
-        } else {
-          this._animateFallback(ped, animDt, 0.9);
+      // Frustum cull + distance-strided AnimationMixer updates (accumulate & flush pendingAnimDt).
+      ped.pendingAnimDt = Math.min((ped.pendingAnimDt || 0) + dt, 0.5);
+      if (this._isInView(ped.x, ped.y, ped.z, 2.2)) {
+        const shouldStepAnim = d2 <= 4900
+          ? true
+          : d2 <= 22500
+            ? ((this._pedFrame + i) & 1) === 0
+            : ((this._pedFrame + i) & 3) === 0;
+        if (shouldStepAnim) {
+          const animDt = ped.pendingAnimDt;
+          ped.pendingAnimDt = 0;
+          if (ped.mixer) {
+            this._setAnimState(ped, animState, 0.25);
+            ped.mixer.update(animDt);
+          } else {
+            this._animateFallback(ped, animDt, fallbackAmp);
+          }
+          if (doBob && ped.isProcedural && !ped.fallbackParts && ped.model) {
+            ped.stridePhase += animDt * (ped.speed * 4.2);
+            ped.model.position.y = ped.baseY + Math.abs(Math.sin(ped.stridePhase)) * 0.018;
+          }
         }
-        if (ped.isProcedural && !ped.fallbackParts && ped.model) {
-          ped.stridePhase += animDt * (ped.speed * 4.2);
-          ped.model.position.y = ped.baseY + Math.abs(Math.sin(ped.stridePhase)) * 0.018;
+      }
+    }
+  }
+
+  _movePedOnSidewalk(ped, dt, fx, fz) {
+    if (ped.lane) {
+      ped.distAlong += ped.dir * ped.speed * dt;
+      if (ped.distAlong > ped.lane.len - 1.5) {
+        ped.distAlong = ped.lane.len - 1.5;
+        ped.dir = -1;
+      } else if (ped.distAlong < 1.5) {
+        ped.distAlong = 1.5;
+        ped.dir = 1;
+      }
+      const rx = ped.lane.ax + ped.lane.dx * ped.distAlong + ped.lane.nx * ped.sideOffset;
+      const rz = ped.lane.az + ped.lane.dz * ped.distAlong + ped.lane.nz * ped.sideOffset;
+      const prevX = ped.x;
+      const prevZ = ped.z;
+      const next = this._resolveCircle(rx, rz, 0.35);
+      const moved = Math.hypot(next.x - prevX, next.z - prevZ);
+      ped.x = next.x;
+      ped.z = next.z;
+      if (moved < ped.speed * dt * 0.2) {
+        ped.stuckTimer = (ped.stuckTimer || 0) + dt;
+        if (ped.stuckTimer > 2.4) {
+          ped.stuckTimer = 0;
+          this._placePedOnSidewalk(ped, fx, fz, false);
+          return;
         }
+        if (ped.stuckTimer > 1.2) {
+          ped.dir = -ped.dir;
+        }
+      } else {
+        ped.stuckTimer = 0;
+      }
+      const targetYaw = Math.atan2(ped.lane.dx * ped.dir, ped.lane.dz * ped.dir);
+      ped.yaw = lerpAngle(ped.yaw, targetYaw, 1 - Math.exp(-8 * dt));
+    } else {
+      const step = ped.speed * dt;
+      const nextX = ped.x + Math.sin(ped.yaw) * step;
+      const nextZ = ped.z + Math.cos(ped.yaw) * step;
+      const next = this._resolveCircle(nextX, nextZ, 0.35);
+      const blocked = Math.hypot(next.x - nextX, next.z - nextZ) > 0.02;
+      ped.x = next.x;
+      ped.z = next.z;
+      if (blocked) {
+        ped.yaw += Math.PI * 0.6;
       }
     }
   }
@@ -1364,7 +1597,7 @@ export class CharacterSystem {
     const fz = Number.isFinite(focusPos?.z) ? focusPos.z : this.player.z;
 
     this._dqnPollTimer += safeDt;
-    if (this._dqnPollTimer >= 2.2) {
+    if (this._dqnPollTimer >= this._dqnBackoff) {
       this._dqnPollTimer = 0;
       void this.pollDqnWorld();
     }
@@ -1430,29 +1663,48 @@ export class CharacterSystem {
       const mc = moodColor(npc.mood, npc.color);
       npc._labelDot.style.background = mc;
       npc._labelDot.style.boxShadow = `0 0 6px ${mc}`;
+      if (npc._labelCache) npc._labelCache.mc = mc;
     }
   }
 
   updateLabels(camera, w, h) {
     if (!camera || !this._labelContainer) return;
+    // Update camera frustum for animation culling on offscreen characters.
+    camera.updateMatrixWorld();
+    this._projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._projScreenMatrix);
+    this._hasFrustum = true;
+
     const width = Number.isFinite(w) && w > 0 ? w : window.innerWidth;
     const height = Number.isFinite(h) && h > 0 ? h : window.innerHeight;
     const camPos = camera.position;
+    const labelMaxD2 = LABEL_MAX_DIST * LABEL_MAX_DIST;
+    const citMaxD2 = CITIZEN_LABEL_MAX_DIST * CITIZEN_LABEL_MAX_DIST;
 
     for (let i = 0; i < this.npcs.length; i++) {
       const npc = this.npcs[i];
       const el = npc.labelEl;
       if (!el) continue;
+      const cache = npc._labelCache;
 
-      const dist = Math.hypot(npc.x - camPos.x, npc.y - camPos.y, npc.z - camPos.z);
-      if (dist > LABEL_MAX_DIST) {
-        el.style.display = 'none';
+      const ddx = npc.x - camPos.x;
+      const ddy = npc.y - camPos.y;
+      const ddz = npc.z - camPos.z;
+      const d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+      if (d2 > labelMaxD2) {
+        if (cache.disp !== 'none') {
+          el.style.display = 'none';
+          cache.disp = 'none';
+        }
         continue;
       }
 
       _vProj.set(npc.x, npc.y + npc.height + 0.42, npc.z).project(camera);
       if (_vProj.z < -1 || _vProj.z > 1) {
-        el.style.display = 'none';
+        if (cache.disp !== 'none') {
+          el.style.display = 'none';
+          cache.disp = 'none';
+        }
         continue;
       }
 
@@ -1466,67 +1718,132 @@ export class CharacterSystem {
       const behindBR = sx > width - 252 && sy > height - 140;
 
       if (offscreen || behindTL || behindTR || behindBL || behindBR) {
-        el.style.display = 'none';
+        if (cache.disp !== 'none') {
+          el.style.display = 'none';
+          cache.disp = 'none';
+        }
         continue;
       }
 
+      const dist = Math.sqrt(d2);
       const mc = moodColor(npc.mood, npc.color);
-      if (npc._labelDot) {
+      if (npc._labelDot && cache.mc !== mc) {
         npc._labelDot.style.background = mc;
         npc._labelDot.style.boxShadow = `0 0 6px ${mc}`;
+        cache.mc = mc;
       }
       if (npc._labelText) {
+        let nextTxt = '';
+        let nextDisp = 'none';
+        let nextCol = '';
         if (npc.bubbleText) {
-          npc._labelText.textContent = npc.bubbleText;
-          npc._labelText.style.display = 'inline';
-          npc._labelText.style.color = '#f8fafc';
+          nextTxt = npc.bubbleText;
+          nextDisp = 'inline';
+          nextCol = '#f8fafc';
         } else if (dist < 42 && npc.dqn?.actionLabel) {
-          npc._labelText.textContent = `${npc.dqn.actionLabel} · $${Math.round(npc.dqn.money)}`;
-          npc._labelText.style.display = 'inline';
-          npc._labelText.style.color = '#7de8ff';
+          nextTxt = `${npc.dqn.actionLabel} · $${Math.round(npc.dqn.money)}`;
+          nextDisp = 'inline';
+          nextCol = '#7de8ff';
         } else if (dist < 38 && npc.mood) {
-          npc._labelText.textContent = npc.mood;
-          npc._labelText.style.display = 'inline';
-          npc._labelText.style.color = '#b6c4e0';
-        } else {
-          npc._labelText.style.display = 'none';
+          nextTxt = npc.mood;
+          nextDisp = 'inline';
+          nextCol = '#b6c4e0';
+        }
+        if (cache.txtDisp !== nextDisp) {
+          npc._labelText.style.display = nextDisp;
+          cache.txtDisp = nextDisp;
+        }
+        if (nextDisp !== 'none') {
+          if (cache.txt !== nextTxt) {
+            npc._labelText.textContent = nextTxt;
+            cache.txt = nextTxt;
+          }
+          if (cache.txtCol !== nextCol) {
+            npc._labelText.style.color = nextCol;
+            cache.txtCol = nextCol;
+          }
         }
       }
 
-      el.style.display = 'flex';
-      el.style.left = `${Math.round(sx)}px`;
-      el.style.top = `${Math.round(sy)}px`;
-      el.style.opacity = dist < 70 ? '1' : String(clamp(1 - (dist - 70) / 85, 0.45, 1).toFixed(2));
+      if (cache.disp !== 'flex') {
+        el.style.display = 'flex';
+        cache.disp = 'flex';
+      }
+      const rx = Math.round(sx);
+      const ry = Math.round(sy);
+      if (cache.x !== rx || cache.y !== ry) {
+        el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+        cache.x = rx;
+        cache.y = ry;
+      }
+      const op = dist < 70 ? '1' : clamp(1 - (dist - 70) / 85, 0.45, 1).toFixed(2);
+      if (cache.op !== op) {
+        el.style.opacity = op;
+        cache.op = op;
+      }
     }
 
-    // Nearby Free-Guy glasses pills for live DQN walking citizens
+    // Nearby Free-Guy glasses pills for live DQN walking citizens (reusing _nearPeds array).
     if (this._citizenLabelEls.length) {
-      const near = [];
+      const near = this._nearPeds;
+      near.length = 0;
       for (let i = 0; i < this.pedestrians.length; i++) {
         const ped = this.pedestrians[i];
-        if (!ped.dqn) continue;
-        const dist = Math.hypot(ped.x - camPos.x, ped.y - camPos.y, ped.z - camPos.z);
-        if (dist <= CITIZEN_LABEL_MAX_DIST) near.push({ ped, dist });
+        if (!ped.dqn || ped.ko) continue;
+        const ddx = ped.x - camPos.x;
+        const ddy = ped.y - camPos.y;
+        const ddz = ped.z - camPos.z;
+        const d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+        if (d2 <= citMaxD2) {
+          ped._camDist2 = d2;
+          near.push(ped);
+        }
       }
-      near.sort((a, b) => a.dist - b.dist);
+      near.sort((a, b) => a._camDist2 - b._camDist2);
       let shown = 0;
       for (let i = 0; i < near.length && shown < this._citizenLabelEls.length; i++) {
-        const { ped, dist } = near[i];
+        const ped = near[i];
         _vProj.set(ped.x, ped.y + ped.height + 0.34, ped.z).project(camera);
         if (_vProj.z < -1 || _vProj.z > 1) continue;
         const sx = (_vProj.x * 0.5 + 0.5) * width;
         const sy = (-_vProj.y * 0.5 + 0.5) * height;
         if (sx < 60 || sx > width - 290 || sy < 50 || sy > height - 90) continue;
+        const dist = Math.sqrt(ped._camDist2);
         const slot = this._citizenLabelEls[shown++];
-        slot.nm.textContent = ped.dqn.name;
-        slot.act.textContent = ped.dqn.actionLabel;
-        slot.el.style.left = `${Math.round(sx)}px`;
-        slot.el.style.top = `${Math.round(sy)}px`;
-        slot.el.style.opacity = String(clamp(1 - (dist - 18) / 22, 0.45, 0.94).toFixed(2));
-        slot.el.style.display = 'flex';
+        const c = slot.cache;
+        const nmTxt = ped.dqn.name;
+        const actTxt = ped.dqn.actionLabel;
+        if (c.nm !== nmTxt) {
+          slot.nm.textContent = nmTxt;
+          c.nm = nmTxt;
+        }
+        if (c.act !== actTxt) {
+          slot.act.textContent = actTxt;
+          c.act = actTxt;
+        }
+        const rx = Math.round(sx);
+        const ry = Math.round(sy);
+        if (c.x !== rx || c.y !== ry) {
+          slot.el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+          c.x = rx;
+          c.y = ry;
+        }
+        const op = clamp(1 - (dist - 18) / 22, 0.45, 0.94).toFixed(2);
+        if (c.op !== op) {
+          slot.el.style.opacity = op;
+          c.op = op;
+        }
+        if (c.disp !== 'flex') {
+          slot.el.style.display = 'flex';
+          c.disp = 'flex';
+        }
       }
       for (let i = shown; i < this._citizenLabelEls.length; i++) {
-        this._citizenLabelEls[i].el.style.display = 'none';
+        const slot = this._citizenLabelEls[i];
+        if (slot.cache.disp !== 'none') {
+          slot.el.style.display = 'none';
+          slot.cache.disp = 'none';
+        }
       }
     }
   }

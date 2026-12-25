@@ -84,14 +84,14 @@ export class QwenClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          allowed: ['rest', 'work', 'buy_food', 'ally', 'race', 'watch', 'report'],
+          allowed: ['ally', 'race', 'watch', 'report', 'reserve', 'support'],
           actor: npc.name,
           identity: `${npc.name}, ${npc.role} living in bright sunny Manhattan ("Free City")`,
           voice: npc.voice,
           flaw: npc.flaw,
           values: 'thriving in the neighborhood, friendship, coffee, money, survival',
           goal: npc.goal,
-          nemesis: 'running out of cash or groceries',
+          nemesis: 0,
           memory: st.memory.slice(-6).join(' | '),
           beliefs: `Current district: ${worldSummary}. ${dqnLine}`,
           world: `${worldSummary}. ${dqnLine}`,
@@ -111,6 +111,7 @@ export class QwenClient {
 
   async chat(npc, message, worldSummary, dqnState = null) {
     const st = this.getState(npc);
+    const priorHistory = st.history.slice(-4);
     st.history.push({ role: 'user', content: message });
     st.history = st.history.slice(-6);
     const dqnLine = this._formatDqnContext(dqnState);
@@ -137,13 +138,13 @@ export class QwenClient {
         goal: npc.goal,
         mood: st.mood,
         trust: st.trust, heat: st.heat, ego: st.ego, paranoia: st.paranoia, grudge: st.grudge,
-        nemesis: 'empty pockets', awareness: npc.id === 'guy' ? 55 : 15,
+        nemesis: 0, awareness: npc.id === 'guy' ? 55 : 15,
         memory: st.memory.slice(-6).join(' | '),
         beliefs: `Setting: Bright sunny Manhattan neighborhood (${worldSummary}). ${dqnLine}`,
         rumors: '',
         world: `${worldSummary}. ${dqnLine}`,
         message,
-        history: st.history.slice(-4),
+        history: priorHistory,
       }),
     });
     if (!r.ok) throw new Error('Chat HTTP ' + r.status);

@@ -109,7 +109,14 @@ export class CityAudio {
           this._playCafeDing(now);
           break;
         case 'work':
+        case 'cash':
           this._playCashRegister(now);
+          break;
+        case 'chime':
+          this._playChime(now);
+          break;
+        case 'error':
+          this._playError(now);
           break;
         case 'rest':
           this._playRestChord(now);
@@ -745,6 +752,36 @@ export class CityAudio {
         filterFreq: 3200,
       });
     }
+  }
+
+  // Soft bright friendly bell ('chime')
+  _playChime(now) {
+    this._scheduleTone({ freq: 880.0, type: 'sine', start: now, attack: 0.004, decay: 0.42, gain: 0.19 });
+    this._scheduleTone({ freq: 1318.51, type: 'sine', start: now + 0.055, attack: 0.004, decay: 0.50, gain: 0.17 });
+    this._scheduleTone({ freq: 2637.02, type: 'triangle', start: now + 0.055, attack: 0.003, decay: 0.18, gain: 0.04, filterFreq: 3800 });
+  }
+
+  // Gentle short low soft buzz ('error')
+  _playError(now) {
+    this._scheduleTone({
+      freq: 210,
+      endFreq: 165,
+      type: 'triangle',
+      start: now,
+      attack: 0.006,
+      decay: 0.14,
+      gain: 0.2,
+      filterFreq: 520,
+    });
+    this._scheduleTone({
+      freq: 175,
+      endFreq: 140,
+      type: 'sine',
+      start: now + 0.085,
+      attack: 0.005,
+      decay: 0.16,
+      gain: 0.18,
+    });
   }
 
   // Bright coin clink ('tip')
