@@ -88,7 +88,7 @@ const server = http.createServer((req, res) => {
   if (cleanUrl === '/health' || cleanUrl === '/agent-mind' || cleanUrl === '/chat' || cleanUrl === '/decision' || cleanUrl === '/agent-plan') {
     return proxyLocal(req, res, QWEN_PORT);
   }
-  if (cleanUrl === '/health-world' || cleanUrl === '/world-state' || cleanUrl === '/world-action' || cleanUrl.startsWith('/agent/')) {
+  if (cleanUrl === '/health-world' || cleanUrl === '/world-state' || cleanUrl === '/economy-history' || cleanUrl === '/world-action' || cleanUrl.startsWith('/agent/')) {
     return proxyLocal(req, res, DQN_PORT, '{"ok":false,"ready":false,"offline":true,"agents":[]}');
   }
   const rel = path.normalize(decodeURIComponent(cleanUrl === '/' ? '/index.html' : cleanUrl)).replace(/^([/\\])+/, '');
@@ -103,7 +103,7 @@ const server = http.createServer((req, res) => {
       return res.end('Not found');
     }
     const ext = path.extname(full).toLowerCase();
-    const cache = ext === '.html' || ext === '.js' || ext === '.css' ? 'no-store' : 'public, max-age=3600';
+    const cache = ext === '.html' || ext === '.js' || ext === '.css' || ext === '.json' ? 'no-store' : 'public, max-age=3600';
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': st.size,

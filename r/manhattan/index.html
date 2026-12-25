@@ -37,12 +37,12 @@
       <div class="controls-grid">
         <span><kbd>WASD</kbd> Drive / Walk</span>
         <span><kbd>Shift</kbd> Nitro / Sprint</span>
-        <span><kbd>Space</kbd> Drift / Handbrake</span>
         <span><kbd>E</kbd> Enter / Exit Car</span>
-        <span><kbd>T</kbd> Talk to NPC (Qwen)</span>
-        <span><kbd>C</kbd> Cycle Car · <kbd>L</kbd> Signs</span>
-        <span><kbd>V</kbd> Camera View</span>
-        <span><kbd>N</kbd> Day / Dusk / Night</span>
+        <span><kbd>B</kbd> Buy / Work / Rest / Subway</span>
+        <span><kbd>G</kbd> Free-Guy Shades (AR)</span>
+        <span><kbd>M</kbd> Places &amp; DQN Economy</span>
+        <span><kbd>T</kbd> Talk NPC · <kbd>C</kbd> Car</span>
+        <span><kbd>N</kbd> Time · <kbd>L</kbd> Signs · <kbd>U</kbd> Audio</span>
       </div>
     </div>
   </div>
@@ -72,6 +72,9 @@
         <button class="chip" id="btn-tp-hud">Hudson R.</button>
         <button class="chip" id="btn-time">Day</button>
         <button class="chip" id="btn-signs">Signs [L]</button>
+        <button class="chip" id="btn-shades">Shades [G]</button>
+        <button class="chip" id="btn-places">Places [M]</button>
+        <button class="chip" id="btn-audio">Audio [U]</button>
         <button class="chip" id="btn-car">Car [C]</button>
         <button class="chip" id="btn-cam">Cam [V]</button>
       </div>
@@ -132,8 +135,48 @@
           <span class="car-tag" id="hud-car">FERRARI 458</span>
         </div>
         <div class="meter"><label>NITRO</label><div class="track"><div id="bar-nitro"></div></div></div>
+        <div class="vitals-strip" id="hud-vitals">
+          <span id="v-lvl">LV 1</span>
+          <span id="v-food">F 8/12</span>
+          <span id="v-nrg">E 92%</span>
+          <span id="v-hp">HP 10</span>
+        </div>
         <div class="meter"><label>FPS</label><span id="hud-fps">—</span></div>
       </div>
+    </div>
+  </div>
+
+  <!-- Free Guy Cyan Glasses Overlay -->
+  <div id="glasses-overlay" hidden></div>
+
+  <!-- Places Directory & Live DQN Economy Modal [M] -->
+  <div id="places-modal" hidden>
+    <div class="glass places-card">
+      <div class="chat-head">
+        <div>
+          <strong>Manhattan Directory &amp; Live DQN Economy</strong>
+          <span class="mood-tag" id="places-sub">661 real NYC venues · Free City</span>
+        </div>
+        <button class="chip" id="btn-places-close">Close [Esc]</button>
+      </div>
+      <div class="econ-panel">
+        <canvas id="econ-chart" width="490" height="86"></canvas>
+        <div class="econ-legend" id="econ-legend">Loading economy history…</div>
+      </div>
+      <div class="cat-row" id="cat-row">
+        <button class="chip active" data-cat="all">All</button>
+        <button class="chip" data-cat="grocery">Grocery</button>
+        <button class="chip" data-cat="bodega">Bodega</button>
+        <button class="chip" data-cat="cafe">Coffee</button>
+        <button class="chip" data-cat="pizza">Pizza</button>
+        <button class="chip" data-cat="diner">Diner</button>
+        <button class="chip" data-cat="office">Office</button>
+        <button class="chip" data-cat="bank">Bank</button>
+        <button class="chip" data-cat="pharmacy">Pharmacy</button>
+        <button class="chip" data-cat="subway">Subway</button>
+        <button class="chip" data-cat="park">Park</button>
+      </div>
+      <div id="places-list"></div>
     </div>
   </div>
 

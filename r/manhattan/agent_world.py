@@ -9,10 +9,11 @@ Adapted directly from bestcoder99/Deep-Q-Network (agents.py / "Agent World"):
   - Zero PyTorch dependency: runs in pure Python + NumPy (~15 ms startup warm-train!)
 
 Serves HTTP JSON on 127.0.0.1:8768 (proxied by server.mjs / server.py):
-  GET  /health-world   -> simulation telemetry & DQN training metrics
-  GET  /world-state    -> live stats + Q-values + assigned Manhattan venue for active citizens
-  GET  /agent/<id>     -> deep inspection record for one citizen
-  POST /world-action   -> player intervention (tip, feed, befriend, boost_food, reset)
+  GET  /health-world     -> simulation telemetry & DQN training metrics
+  GET  /world-state      -> live stats + Q-values + assigned Manhattan venue for active citizens
+  GET  /economy-history  -> rolling 60-tick economy & DQN loss history + checkpoint status
+  GET  /agent/<id>       -> deep inspection record for one citizen
+  POST /world-action     -> player intervention (tip, feed, befriend, restock_food, player_buy, player_work, save, reset)
 """
 from __future__ import annotations
 
@@ -31,6 +32,22 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 VENUES_PATH = os.path.join(ROOT, "assets", "data", "venues_manhattan.json")
+CHECKPOINT_PATH = os.path.join(ROOT, "assets", "data", "dqn_checkpoint.npz")
+EXPECTED_PARAM_SHAPES = {
+    "W1": (4, 32),
+    "b1": (32,),
+    "W2": (32, 32),
+    "b2": (32,),
+    "W3": (32, 4),
+    "b3": (4,),
+}
+ECONOMY_HISTORY_LEN = 60
+CHECKPOINT_INTERVAL_TICKS = 20
+DEFAULT_LR = 0.002
+DEFAULT_EPSILON = 0.08
+MIN_EPSILON = 0.05
+EPSILON_DECAY = 0.995
+CLERK_JOBS = ("Barista", "Grocery Clerk", "Bodega Owner", "Line Cook", "Pizza Chef", "Baker", "Pharmacist")
 
 ACTIONS = ["rest", "work", "buy_food", "ally"]
 ACTION_LABELS = {
@@ -101,7 +118,7 @@ NAMED_CAST = [
 class NumpyDQN:
     """Exact 4 -> 32 -> 32 -> 4 ReLU MLP matching bestcoder99/Deep-Q-Network with Adam."""
 
-    def __init__(self, in_dim: int = 4, h1: int = 32, h2: int = 32, out_dim: int = 4, seed: int = 42, lr: float = 0.0025):
+    def __init__(self, in_dim: int = 4, h1: int = 32, h2: int = 32, out_dim: int = 4, seed: int = 42, lr: float = DEFAULT_LR):
         rng = np.random.default_rng(seed)
         self.lr = lr
         self.beta1 = 0.9
@@ -211,20 +228,28 @@ def pick_nearby_venue(venues: list[dict], types: tuple[str, ...], ax: float, az:
 
 
 class ManhattanAgentWorld:
-    def __init__(self, num_agents: int = 120):
+    def __init__(
+        self,
+        num_agents: int = 120,
+        retrain: bool = False,
+        checkpoint_path: str = CHECKPOINT_PATH,
+    ):
         self.lock = threading.RLock()
         self.rng = random.Random(2026)
         self.venues = load_venues()
-        self.model = NumpyDQN(4, 32, 32, 4, seed=42, lr=0.0025)
-        self.target_model = NumpyDQN(4, 32, 32, 4, seed=42, lr=0.0025)
+        self.checkpoint_path = checkpoint_path
+        self.checkpoint_saved = False
+        self.model = NumpyDQN(4, 32, 32, 4, seed=42, lr=DEFAULT_LR)
+        self.target_model = NumpyDQN(4, 32, 32, 4, seed=42, lr=DEFAULT_LR)
         self.target_model.copy_from(self.model)
         self.replay = collections.deque(maxlen=8000)
+        self.economy_history = collections.deque(maxlen=ECONOMY_HISTORY_LEN)
         self.batch_size = 64
         self.gamma = 0.90
         self.target_update_freq = 80
         self.training_steps = 0
         self.last_loss = 0.0
-        self.epsilon = 0.08
+        self.epsilon = DEFAULT_EPSILON
 
         self.num_agents = num_agents
         self.tick_count = 0
@@ -232,12 +257,134 @@ class ManhattanAgentWorld:
         self.food_availability = 240
         self.num_trades = 0
         self.num_known_trades = 0
+        self.player_shifts = 0
         self.agents: list[dict] = []
         self.agent_by_id: dict[str, dict] = {}
         self.last_step_at = time.time()
 
         self._init_agents()
-        self._warm_start_dqn()
+        loaded = False if retrain else self.load_checkpoint()
+        if loaded:
+            # Seed a small replay buffer so live ticks can keep training smoothly
+            # without altering well-converged checkpoint weights.
+            self._populate_synthetic_replay(count=256, seed=19)
+            self._refresh_agent_q_values()
+            sanity = self.check_sanity_states()
+            if not all(v["ok"] for v in sanity.values()):
+                print(f"[agent_world] warn: loaded checkpoint failed sanity check {sanity}, retraining", flush=True)
+                self._reset_dqn()
+                self._warm_start_dqn()
+                self.save_checkpoint()
+        else:
+            self._warm_start_dqn()
+            self.save_checkpoint()
+        self._record_economy_snapshot()
+
+    def _reset_dqn(self) -> None:
+        self.model = NumpyDQN(4, 32, 32, 4, seed=42, lr=DEFAULT_LR)
+        self.target_model = NumpyDQN(4, 32, 32, 4, seed=42, lr=DEFAULT_LR)
+        self.target_model.copy_from(self.model)
+        self.replay.clear()
+        self.training_steps = 0
+        self.last_loss = 0.0
+        self.epsilon = DEFAULT_EPSILON
+
+    def _refresh_agent_q_values(self) -> None:
+        states = np.stack([norm_state(a["money"], a["food"], a["energy"], a["health"]) for a in self.agents])
+        qs = self.model.forward(states)
+        for a, q in zip(self.agents, qs):
+            a["qValues"] = {ACTIONS[k]: round(float(q[k]), 2) for k in range(4)}
+
+    def check_sanity_states(self) -> dict[str, dict]:
+        """Verify learned Q-values pick rational survival actions on canonical edge states."""
+        cases = [
+            ("tired_full", (46.0, 10.0, 0.0, 8.0), "rest"),
+            ("hungry_rich", (50.0, 1.0, 70.0, 8.0), "buy_food"),
+            ("broke_fresh", (6.0, 6.0, 80.0, 9.0), "work"),
+        ]
+        results: dict[str, dict] = {}
+        for label, st, expected in cases:
+            q = self.model.forward(norm_state(*st)[None, :])[0]
+            chosen = ACTIONS[int(np.argmax(q))]
+            results[label] = {
+                "state": list(st),
+                "expected": expected,
+                "chosen": chosen,
+                "ok": chosen == expected,
+                "qValues": {ACTIONS[k]: round(float(q[k]), 2) for k in range(4)},
+            }
+        return results
+
+    def save_checkpoint(self) -> bool:
+        """Atomically persist DQN weights & training metadata to dqn_checkpoint.npz."""
+        with self.lock:
+            tmp_path = f"{self.checkpoint_path}.tmp"
+            try:
+                os.makedirs(os.path.dirname(self.checkpoint_path), exist_ok=True)
+                with open(tmp_path, "wb") as f:
+                    np.savez(
+                        f,
+                        W1=self.model.params["W1"].astype(np.float32),
+                        b1=self.model.params["b1"].astype(np.float32),
+                        W2=self.model.params["W2"].astype(np.float32),
+                        b2=self.model.params["b2"].astype(np.float32),
+                        W3=self.model.params["W3"].astype(np.float32),
+                        b3=self.model.params["b3"].astype(np.float32),
+                        training_steps=np.array(self.training_steps, dtype=np.int64),
+                        last_loss=np.array(self.last_loss, dtype=np.float32),
+                        epsilon=np.array(self.epsilon, dtype=np.float32),
+                    )
+                    f.flush()
+                os.replace(tmp_path, self.checkpoint_path)
+                self.checkpoint_saved = True
+                return True
+            except Exception as exc:
+                print(f"[agent_world] warn: could not save checkpoint ({exc})", flush=True)
+                try:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                except OSError:
+                    pass
+                return False
+
+    def load_checkpoint(self) -> bool:
+        """Load persisted DQN weights if present, valid, and matching expected shapes."""
+        with self.lock:
+            if not os.path.isfile(self.checkpoint_path):
+                return False
+            try:
+                with np.load(self.checkpoint_path, allow_pickle=False) as data:
+                    loaded_params: dict[str, np.ndarray] = {}
+                    for k, shape in EXPECTED_PARAM_SHAPES.items():
+                        if k not in data.files:
+                            raise ValueError(f"missing key {k}")
+                        arr = np.asarray(data[k], dtype=np.float32)
+                        if arr.shape != shape:
+                            raise ValueError(f"shape mismatch for {k}: got {arr.shape}, expected {shape}")
+                        if not np.all(np.isfinite(arr)):
+                            raise ValueError(f"non-finite values in {k}")
+                        loaded_params[k] = arr.copy()
+                    steps = int(np.asarray(data["training_steps"]).item()) if "training_steps" in data.files else 0
+                    loss = float(np.asarray(data["last_loss"]).item()) if "last_loss" in data.files else 0.0
+                    eps = float(np.asarray(data["epsilon"]).item()) if "epsilon" in data.files else DEFAULT_EPSILON
+                if not math.isfinite(loss):
+                    loss = 0.0
+                if not math.isfinite(eps):
+                    eps = DEFAULT_EPSILON
+                for k, arr in loaded_params.items():
+                    self.model.params[k] = arr.copy()
+                    self.target_model.params[k] = arr.copy()
+                self.model.m = {k: np.zeros_like(v) for k, v in self.model.params.items()}
+                self.model.v = {k: np.zeros_like(v) for k, v in self.model.params.items()}
+                self.model.t = 0
+                self.training_steps = max(0, steps)
+                self.last_loss = max(0.0, loss)
+                self.epsilon = max(MIN_EPSILON, min(1.0, eps))
+                self.checkpoint_saved = True
+                return True
+            except Exception as exc:
+                print(f"[agent_world] warn: could not load checkpoint ({exc}), warm-starting", flush=True)
+                return False
 
     def _init_agents(self) -> None:
         self.agents = []
@@ -247,6 +394,8 @@ class ManhattanAgentWorld:
         self.food_availability = 260
         self.num_trades = 0
         self.num_known_trades = 0
+        self.player_shifts = 0
+        self.economy_history.clear()
         rng = self.rng
 
         used_names = {c["name"] for c in NAMED_CAST}
@@ -342,46 +491,73 @@ class ManhattanAgentWorld:
             return f"Recharging at {venue_name}"
         return f"Meeting allies near {venue_name}"
 
-    def _compute_reward(self, action: str, m_s: str, f_s: str, e_s: str, h_s: str, succeeded: bool, num_allies: int, num_interacted: int) -> float:
-        """Reward shaping faithful to dqn_agents_ref.py, balanced so citizens form thriving Manhattan life."""
+    def _compute_reward(
+        self,
+        action: str,
+        m_s: str,
+        f_s: str,
+        e_s: str,
+        h_s: str,
+        succeeded: bool,
+        num_allies: int,
+        num_interacted: int,
+        money: float | None = None,
+        food: float | None = None,
+        energy: float | None = None,
+        health: float | None = None,
+    ) -> float:
+        """Reward shaping faithful to dqn_agents_ref.py with crisp separation on survival edge cases."""
         r = 0.0
         if not succeeded:
-            r -= 14.0
+            r -= 18.0
         if action == "rest":
-            r += {"low_energy": 34, "medium_energy": 4, "high_energy": -14}[e_s]
-            r += {"low_health": 22, "medium_health": -4, "high_health": -12}[h_s]
-            r += {"low_food": -8, "medium_food": 4, "high_food": 4}[f_s]
+            r += {"low_energy": 36, "medium_energy": 2, "high_energy": -16}[e_s]
+            r += {"low_health": 24, "medium_health": -2, "high_health": -10}[h_s]
+            r += {"low_food": -10, "medium_food": 5, "high_food": 6}[f_s]
             r += {"low_money": -4, "medium_money": 3, "high_money": 6}[m_s]
+            if energy is not None and food is not None and energy < 25.0 and food >= 1.0:
+                r += 18.0
         elif action == "work":
-            r += {"low_money": 26, "medium_money": 12, "high_money": 4}[m_s]
-            r += {"low_energy": -24, "medium_energy": 6, "high_energy": 14}[e_s]
-            r += {"low_food": -10, "medium_food": 5, "high_food": 10}[f_s]
-            r += {"low_health": -14, "medium_health": 8, "high_health": 12}[h_s]
+            r += {"low_money": 30, "medium_money": 12, "high_money": 2}[m_s]
+            r += {"low_energy": -28, "medium_energy": 8, "high_energy": 14}[e_s]
+            r += {"low_food": -12, "medium_food": 6, "high_food": 10}[f_s]
+            r += {"low_health": -16, "medium_health": 8, "high_health": 12}[h_s]
+            if money is not None and energy is not None and food is not None:
+                if money < 20.0 and energy > 25.0 and food >= 1.0:
+                    r += 16.0
         elif action == "buy_food":
-            r += {"low_food": 34, "medium_food": 0, "high_food": -26}[f_s]
-            r += {"low_money": -12, "medium_money": 8, "high_money": 12}[m_s]
-            r += {"low_energy": -12, "medium_energy": 0, "high_energy": -2}[e_s]
+            r += {"low_food": 38, "medium_food": -2, "high_food": -30}[f_s]
+            r += {"low_money": -14, "medium_money": 8, "high_money": 12}[m_s]
+            r += {"low_energy": -16, "medium_energy": 0, "high_energy": 2}[e_s]
             r += {"low_health": 8, "medium_health": 4, "high_health": -2}[h_s]
+            if food is not None and food >= 7.5:
+                r -= 20.0
+            if energy is not None and energy < 12.0:
+                r -= 18.0
+            if food is not None and money is not None and food < 2.0 and money >= 15.0:
+                r += 16.0
         elif action == "ally":
-            r += {"low_money": -16, "medium_money": 4, "high_money": 14}[m_s]
-            r += {"low_energy": -22, "medium_energy": 4, "high_energy": 14}[e_s]
-            r += {"low_food": -8, "medium_food": 4, "high_food": 10}[f_s]
-            r += {"low_health": -10, "medium_health": 6, "high_health": 10}[h_s]
+            r += {"low_money": -18, "medium_money": 2, "high_money": 16}[m_s]
+            r += {"low_energy": -24, "medium_energy": 2, "high_energy": 16}[e_s]
+            r += {"low_food": -10, "medium_food": 4, "high_food": 12}[f_s]
+            r += {"low_health": -12, "medium_health": 6, "high_health": 12}[h_s]
             if num_allies < 6 and num_interacted >= 1:
                 r += 10.0
             elif num_allies >= 6:
                 r += 4.0
+            if money is not None and energy is not None and food is not None and health is not None:
+                if money >= 35.0 and energy > 45.0 and food >= 5.0 and health >= 5.5:
+                    r += 18.0
         return r
 
-    def _warm_start_dqn(self) -> None:
-        """Fast synthetic experience pre-training (~0.15s) so Q-values are smart on frame 1."""
-        rng = np.random.default_rng(7)
-        for _ in range(900):
-            money = float(rng.uniform(0, 80))
-            food = float(rng.uniform(0, 10))
-            energy = float(rng.uniform(5, 100))
-            health = float(rng.uniform(1, 10))
-            act_idx = int(rng.integers(0, 4))
+    def _populate_synthetic_replay(self, count: int = 2200, seed: int = 7) -> None:
+        """Populate replay buffer with broad survival states plus explicit edge-case regimes."""
+        rng = np.random.default_rng(seed)
+        broad_count = int(count * 0.72)
+        edge_count = max(0, count - broad_count)
+        per_regime = edge_count // 4
+
+        def add_transition(money: float, food: float, energy: float, health: float, act_idx: int) -> None:
             act = ACTIONS[act_idx]
             m_s, f_s, e_s, h_s = evaluate_state_buckets(money, food, energy, health)
             nm, nf, ne, nh = money, food, energy, health
@@ -406,7 +582,10 @@ class ManhattanAgentWorld:
                 nm = money - 6.0
                 ne = energy - 16.0
                 ok = True
-            rew = self._compute_reward(act, m_s, f_s, e_s, h_s, ok, int(rng.integers(0, 4)), 3)
+            rew = self._compute_reward(
+                act, m_s, f_s, e_s, h_s, ok, int(rng.integers(0, 4)), 3,
+                money=money, food=food, energy=energy, health=health,
+            )
             self.replay.append((
                 norm_state(money, food, energy, health),
                 act_idx,
@@ -415,17 +594,72 @@ class ManhattanAgentWorld:
                 0.0,
             ))
 
-        # Mini-batch SGD warm-up (200 steps)
-        for step in range(220):
+        for _ in range(broad_count):
+            add_transition(
+                float(rng.uniform(0.0, 90.0)),
+                float(rng.uniform(0.0, 12.0)),
+                float(rng.uniform(0.0, 100.0)),
+                float(rng.uniform(1.0, 10.0)),
+                int(rng.integers(0, 4)),
+            )
+
+        # Edge-case regimes covering every canonical action decision across all 4 actions
+        for k in range(per_regime):
+            act_idx = k % 4
+            # 1) Exhausted with plenty of food -> rest
+            add_transition(
+                float(rng.uniform(10.0, 80.0)),
+                float(rng.uniform(7.5, 12.0)),
+                float(rng.uniform(0.0, 15.0)),
+                float(rng.uniform(2.0, 10.0)),
+                act_idx,
+            )
+            # 2) Hungry with cash on hand -> buy_food
+            add_transition(
+                float(rng.uniform(15.0, 85.0)),
+                float(rng.uniform(0.0, 2.0)),
+                float(rng.uniform(20.0, 100.0)),
+                float(rng.uniform(2.0, 10.0)),
+                act_idx,
+            )
+            # 3) Low money with high energy -> work
+            add_transition(
+                float(rng.uniform(0.0, 12.0)),
+                float(rng.uniform(1.5, 10.0)),
+                float(rng.uniform(40.0, 100.0)),
+                float(rng.uniform(3.0, 10.0)),
+                act_idx,
+            )
+            # 4) Surplus cash & healthy vitals -> ally
+            add_transition(
+                float(rng.uniform(35.0, 95.0)),
+                float(rng.uniform(5.0, 12.0)),
+                float(rng.uniform(45.0, 100.0)),
+                float(rng.uniform(5.5, 10.0)),
+                act_idx,
+            )
+
+        remainder = count - broad_count - (per_regime * 4)
+        for _ in range(remainder):
+            add_transition(
+                float(rng.uniform(0.0, 90.0)),
+                float(rng.uniform(0.0, 12.0)),
+                float(rng.uniform(0.0, 100.0)),
+                float(rng.uniform(1.0, 10.0)),
+                int(rng.integers(0, 4)),
+            )
+
+    def _warm_start_dqn(self) -> None:
+        """Synthetic experience pre-training (2200 transitions, 520 Adam steps) for sharp Q-values on frame 1."""
+        self.replay.clear()
+        self._populate_synthetic_replay(count=2200, seed=7)
+
+        for step in range(520):
             self._train_from_replay()
             if (step + 1) % self.target_update_freq == 0:
                 self.target_model.copy_from(self.model)
 
-        # Evaluate initial Q-values for all citizens
-        states = np.stack([norm_state(a["money"], a["food"], a["energy"], a["health"]) for a in self.agents])
-        qs = self.model.forward(states)
-        for a, q in zip(self.agents, qs):
-            a["qValues"] = {ACTIONS[k]: round(float(q[k]), 2) for k in range(4)}
+        self._refresh_agent_q_values()
 
     def _train_from_replay(self) -> None:
         if len(self.replay) < self.batch_size:
@@ -503,8 +737,9 @@ class ManhattanAgentWorld:
                 if not (idx < 4 or ((idx + self.tick_count) % 3 == 0)):
                     continue
 
+                old_money, old_food, old_energy, old_health = a["money"], a["food"], a["energy"], a["health"]
                 old_vec = states[idx]
-                m_s, f_s, e_s, h_s = evaluate_state_buckets(a["money"], a["food"], a["energy"], a["health"])
+                m_s, f_s, e_s, h_s = evaluate_state_buckets(old_money, old_food, old_energy, old_health)
                 act_idx, act = self._choose_action(a, q_all[idx])
                 succeeded = False
 
@@ -587,27 +822,132 @@ class ManhattanAgentWorld:
                 if len(a["recent"]) > 6:
                     a["recent"].pop(0)
 
-                rew = self._compute_reward(act, m_s, f_s, e_s, h_s, succeeded, len(a["allies"]), len(a["interacted"]))
+                rew = self._compute_reward(
+                    act, m_s, f_s, e_s, h_s, succeeded, len(a["allies"]), len(a["interacted"]),
+                    money=old_money, food=old_food, energy=old_energy, health=old_health,
+                )
                 new_vec = norm_state(a["money"], a["food"], a["energy"], a["health"])
                 self.replay.append((old_vec, act_idx, rew, new_vec, 0.0))
 
-            # Run 2 live DQN replay gradient updates per simulation tick
+            # Run 2 live DQN replay gradient updates per simulation tick & gently decay epsilon
             self._train_from_replay()
             self._train_from_replay()
+            self.epsilon = max(MIN_EPSILON, self.epsilon * EPSILON_DECAY)
             self.last_step_at = time.time()
+            self._record_economy_snapshot()
+            if self.tick_count % CHECKPOINT_INTERVAL_TICKS == 0:
+                self.save_checkpoint()
+
+    def _record_economy_snapshot(self) -> None:
+        alive = sum(1 for a in self.agents if a["alive"])
+        avg_money = sum(a["money"] for a in self.agents) / max(1, alive)
+        total_allies = sum(len(a["allies"]) for a in self.agents) // 2
+        action_counts = {act: 0 for act in ACTIONS}
+        for a in self.agents:
+            if a["alive"]:
+                action_counts[a["action"]] = action_counts.get(a["action"], 0) + 1
+        self.economy_history.append({
+            "t": int(self.tick_count),
+            "day": int(self.sim_day),
+            "avgMoney": round(avg_money, 1),
+            "foodStock": int(self.food_availability),
+            "totalTrades": int(self.num_trades),
+            "totalAllies": int(total_allies),
+            "rest": int(action_counts["rest"]),
+            "work": int(action_counts["work"]),
+            "buy_food": int(action_counts["buy_food"]),
+            "ally": int(action_counts["ally"]),
+            "loss": round(self.last_loss, 3),
+        })
+
+    def _find_clerk_for_venue(self, venue_id: str, venue_name: str) -> dict | None:
+        alive_agents = [a for a in self.agents if a["alive"]]
+        if not alive_agents:
+            return None
+        vid = venue_id.strip().lower()
+        vname = venue_name.strip().lower()
+        if vid or vname:
+            for a in alive_agents:
+                wv = a["workVenue"]
+                if (vid and str(wv.get("id", "")).lower() == vid) or (
+                    vname and vname in str(wv.get("name", "")).lower()
+                ):
+                    return a
+            for a in alive_agents:
+                tv = a["targetVenue"]
+                if (vid and str(tv.get("id", "")).lower() == vid) or (
+                    vname and vname in str(tv.get("name", "")).lower()
+                ):
+                    return a
+        clerks = [a for a in alive_agents if a["job"] in CLERK_JOBS]
+        return self.rng.choice(clerks if clerks else alive_agents)
 
     def apply_player_action(self, body: dict) -> dict:
         action = str(body.get("action") or "").lower()
         agent_id = str(body.get("agentId") or "")
-        amount = float(body.get("amount") or 10.0)
+        raw_amount = body.get("amount")
+        try:
+            amount = float(raw_amount) if raw_amount is not None else 10.0
+        except (TypeError, ValueError):
+            amount = 10.0
         with self.lock:
             if action == "reset":
+                self._reset_dqn()
                 self._init_agents()
                 self._warm_start_dqn()
+                self._record_economy_snapshot()
                 return {"ok": True, "message": "City economy reset."}
             if action == "restock_food":
                 self.food_availability = min(500, self.food_availability + 120)
-                return {"ok": True, "foodStock": self.food_availability}
+                return {"ok": True, "foodStock": int(self.food_availability)}
+            if action == "save":
+                ok = self.save_checkpoint()
+                if ok:
+                    return {
+                        "ok": True,
+                        "message": "DQN checkpoint saved.",
+                        "checkpointSaved": True,
+                        "checkpointPath": os.path.basename(self.checkpoint_path),
+                    }
+                return {"ok": False, "error": "Failed to save DQN checkpoint."}
+            if action == "player_buy":
+                venue_id = str(body.get("venueId") or "")
+                venue_name = str(body.get("venueName") or body.get("venue") or "")
+                self.food_availability = min(500, self.food_availability + 3)
+                self.num_trades += 1
+                bonus = round(max(2.0, min(15.0, amount * 0.5)), 1) if raw_amount is not None else 5.0
+                clerk = self._find_clerk_for_venue(venue_id, venue_name)
+                if clerk is not None:
+                    clerk["money"] = round(min(500.0, clerk["money"] + bonus), 1)
+                    q = self.model.forward(norm_state(clerk["money"], clerk["food"], clerk["energy"], clerk["health"])[None, :])[0]
+                    clerk["qValues"] = {ACTIONS[k]: round(float(q[k]), 2) for k in range(4)}
+                    place = venue_name or clerk["workVenue"]["name"]
+                    msg = f"Player purchase boosted {clerk['name']} (+${bonus:.0f}) at {place}."
+                else:
+                    msg = "Player purchase stimulated the city market!"
+                return {
+                    "ok": True,
+                    "message": msg,
+                    "foodStock": int(self.food_availability),
+                    "totalTrades": int(self.num_trades),
+                }
+            if action == "player_work":
+                venue_name = str(body.get("venueName") or body.get("venue") or "").strip()
+                self.player_shifts += 1
+                self.food_availability = min(500, self.food_availability + 2)
+                self.num_trades += 1
+                msg = (
+                    f"Shift completed at {venue_name}! City supply +2."
+                    if venue_name
+                    else f"Player shift #{self.player_shifts} boosted Manhattan activity!"
+                )
+                return {
+                    "ok": True,
+                    "message": msg,
+                    "foodStock": int(self.food_availability),
+                    "totalTrades": int(self.num_trades),
+                    "playerShifts": int(self.player_shifts),
+                }
 
             a = self.agent_by_id.get(agent_id)
             if not a:
@@ -707,8 +1047,20 @@ class ManhattanAgentWorld:
                 "totalAllies": total_allies,
                 "trainingSteps": self.training_steps,
                 "loss": round(self.last_loss, 3),
+                "epsilon": round(self.epsilon, 4),
+                "checkpointSaved": bool(self.checkpoint_saved and os.path.isfile(self.checkpoint_path)),
+                "playerShifts": int(self.player_shifts),
                 "actionCounts": action_counts,
                 "venueCount": len(self.venues),
+            }
+
+    def get_economy_history(self) -> dict:
+        with self.lock:
+            return {
+                "ok": True,
+                "history": list(self.economy_history),
+                "checkpointSaved": bool(self.checkpoint_saved and os.path.isfile(self.checkpoint_path)),
+                "checkpointPath": os.path.basename(self.checkpoint_path),
             }
 
     def get_world_state(self) -> dict:
@@ -754,6 +1106,9 @@ class AgentWorldHandler(http.server.BaseHTTPRequestHandler):
             return
         if clean == "/world-state":
             self._send_json(200, WORLD.get_world_state())
+            return
+        if clean == "/economy-history":
+            self._send_json(200, WORLD.get_economy_history())
             return
         if clean.startswith("/agent/"):
             aid = urllib.parse.unquote(clean[len("/agent/"):])
@@ -806,17 +1161,20 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8768)
     ap.add_argument("--agents", type=int, default=120)
     ap.add_argument("--tick-secs", type=float, default=2.2)
+    ap.add_argument("--retrain", action="store_true", help="Ignore saved DQN checkpoint and retrain warm-start policy")
     args = ap.parse_args()
 
     t0 = time.time()
-    WORLD = ManhattanAgentWorld(num_agents=args.agents)
+    WORLD = ManhattanAgentWorld(num_agents=args.agents, retrain=args.retrain)
     # Run a few live steps so alliances & trades exist right when the player loads in
     for _ in range(12):
         WORLD.step_world()
+    ckpt_status = "loaded/saved" if WORLD.checkpoint_saved else "unsaved"
     print(
         f"[agent_world] LIVE at http://{args.host}:{args.port}/ "
         f"({args.agents} DQN citizens, {len(WORLD.venues)} Manhattan venues, "
-        f"warm-trained {WORLD.training_steps} steps in {time.time() - t0:.2f}s)",
+        f"steps={WORLD.training_steps}, loss={WORLD.last_loss:.3f}, eps={WORLD.epsilon:.3f}, "
+        f"checkpoint={ckpt_status}, ready in {time.time() - t0:.2f}s)",
         flush=True,
     )
 
@@ -827,7 +1185,8 @@ def main() -> None:
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\n[agent_world] stopped.", flush=True)
+        saved = WORLD.save_checkpoint() if WORLD is not None else False
+        print(f"\n[agent_world] stopped (checkpoint saved={saved}).", flush=True)
 
 
 if __name__ == "__main__":

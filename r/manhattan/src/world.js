@@ -80,24 +80,24 @@ const TIME_PRESETS = {
     exposure: 1.04,
   },
   day: {
-    zenith: 0x2682ee,
-    mid: 0x67b6ff,
-    horizon: 0xc2e6ff,
+    zenith: 0x227ef2,
+    mid: 0x62b8ff,
+    horizon: 0xc8e9ff,
     sunGlow: 0xfff8de,
-    ground: 0x8a95a3,
+    ground: 0x919ba8,
     cloudTint: 0xffffff,
     stars: 0.0,
     cityGlow: 0.03,
     sunDir: new THREE.Vector3(-0.46, 0.74, 0.49).normalize(),
-    sunColor: 0xfff4de,
-    sunIntensity: 2.80,
-    hemiSky: 0x99d0ff,
-    hemiGround: 0x7c7970,
-    hemiIntensity: 1.42,
-    fillColor: 0xbce0ff,
-    fillIntensity: 0.65,
-    fogColor: 0xc7e3fb,
-    fogDensity: 0.00017,
+    sunColor: 0xfff3d4,
+    sunIntensity: 2.88,
+    hemiSky: 0xa2d4ff,
+    hemiGround: 0x8f8370,
+    hemiIntensity: 1.48,
+    fillColor: 0xc4e2ff,
+    fillIntensity: 0.68,
+    fogColor: 0xc7e5fc,
+    fogDensity: 0.00016,
     waterSun: 0xfff8e2,
     waterColor: 0x1d85c4,
     waterDistortion: 1.6,
@@ -105,13 +105,14 @@ const TIME_PRESETS = {
     landmarkNeon: 0.55,
     landmarkWindow: 0.05,
     lampBulb: 0.06,
-    roadColor: 0x626a78,
-    landColor: 0xe3dfd6,
-    parkColor: 0x62ba5e,
+    signboardEmissive: 0.16,
+    roadColor: 0x5f6876,
+    landColor: 0xe6e1d7,
+    parkColor: 0x62be5e,
     roofColor: 0x8b95a6,
     roadRoughness: 0.88,
     roadMetalness: 0.03,
-    exposure: 1.09,
+    exposure: 1.10,
   },
 };
 
@@ -913,7 +914,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     fetchJson('./assets/data/traffic_lanes.json'),
     fetchJson('./assets/data/props_placements.json'),
     fetchJson('./assets/city/landmarks/nyc_landmarks_manifest.json').catch(() => []),
-    fetchJson('./assets/data/venues_manhattan.json').catch(() => ({ venues: [] })),
+    fetchJson('./assets/data/venues_manhattan.json?v=4').catch(() => ({ venues: [] })),
   ]);
   const venues = Array.isArray(venuesPayload?.venues) ? venuesPayload.venues : [];
 
@@ -1509,6 +1510,249 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   propGroups.bikeRacks = buildInstancedGroup(propsGroup, bikeRackModel, pickStreetSpots(11, 34, 40.703, 40.772, 900), { name: 'bikeRacks' });
   propGroups.mailboxes = buildInstancedGroup(propsGroup, mailboxModel, pickStreetSpots(12, 30, 40.703, 40.772, 900), { name: 'mailboxes' });
 
+  // --- Phase 4: Real 3D Polyfork Neighborhood Buildings & Park Fountains ---
+  // All coordinates verified clear of colliders.json, traffic_lanes.json, all 45 3D landmarks (>=38m),
+  // LANDMARKS spawns (>=24m), and NPC_CAST spawns (>=12m).
+  const [
+    bankBuildingModel,
+    cornerShopModel,
+    streetDinerModel,
+    shopRowModel,
+    parkFountainModel,
+  ] = await Promise.all([
+    loadPropParts(gltfLoader, './assets/props/pf_classical-bank-04954e.glb', () => buildFallbackBox(12.0, 10.2, 12.0, 0xdad5c9)),
+    loadPropParts(gltfLoader, './assets/props/pf_corner-shop-5aec8c.glb', () => buildFallbackBox(8.85, 7.0, 8.85, 0xd8a88c)),
+    loadPropParts(gltfLoader, './assets/props/pf_street-diner-40fc87.glb', () => buildFallbackBox(8.0, 5.45, 4.0, 0xd4dfe8)),
+    loadPropParts(gltfLoader, './assets/props/pf_one-storey-shop-row-83c958.glb', () => buildFallbackBox(12.0, 4.66, 8.92, 0xcbd5e1)),
+    loadPropParts(gltfLoader, './assets/props/pf_twin-stair-park-fountain-11802b.glb', () => buildFallbackBox(24.0, 6.45, 16.0, 0xcbd5e1)),
+  ]);
+
+  const POLYFORK_BANKS = [
+    { x: 20, z: -72, yaw: 1.02, scale: 1, colRad: 5.8 },       // Times Square / Free City Bank
+    { x: -2210, z: 5542, yaw: -0.03, scale: 1, colRad: 5.8 },  // Wall St / Free City Bank HQ
+  ];
+  const POLYFORK_CORNER_SHOPS = [
+    { x: -28, z: 78, yaw: -2.09, scale: 1, colRad: 4.4 },      // Times Sq South
+    { x: -184, z: -120, yaw: -0.50, scale: 1, colRad: 4.4 },   // Midtown West
+    { x: -1596, z: 3654, yaw: -1.68, scale: 1, colRad: 4.4 },  // SoHo
+    { x: -2130, z: 5454, yaw: 2.58, scale: 1, colRad: 4.4 },   // Wall St / FiDi
+  ];
+  const POLYFORK_DINERS = [
+    { x: -64, z: 78, yaw: 2.64, scale: 1, colRad: 3.0 },       // Times Sq
+    { x: -56, z: 1012, yaw: 2.64, scale: 1, colRad: 3.0 },     // 34th St / Herald Sq
+    { x: -2218, z: 5574, yaw: 0.64, scale: 1, colRad: 3.0 },   // Wall St
+  ];
+  const POLYFORK_SHOP_ROWS = [
+    { x: -28, z: 222, yaw: -0.51, scale: 1, colRad: 5.0 },     // Times Sq South
+    { x: -76, z: 162, yaw: -2.08, scale: 1, colRad: 5.0 },     // Times Sq West
+    { x: -1436, z: 3630, yaw: 1.01, scale: 1, colRad: 5.0 },   // SoHo
+    { x: 8, z: 1068, yaw: 2.64, scale: 1, colRad: 5.0 },       // 34th St
+  ];
+  const POLYFORK_FOUNTAINS = [
+    { x: 144, z: 452, yaw: -2.07, scale: 1, colRad: 6.5 },     // Bryant Park Lawn
+    { x: 404, z: -1144, yaw: 0.04, scale: 1, colRad: 6.5 },    // Central Park South
+  ];
+
+  propGroups.banks = buildInstancedGroup(propsGroup, bankBuildingModel, POLYFORK_BANKS, { name: 'pf_banks', castShadow: true, receiveShadow: true });
+  propGroups.cornerShops = buildInstancedGroup(propsGroup, cornerShopModel, POLYFORK_CORNER_SHOPS, { name: 'pf_cornerShops', castShadow: true, receiveShadow: true });
+  propGroups.diners = buildInstancedGroup(propsGroup, streetDinerModel, POLYFORK_DINERS, { name: 'pf_diners', castShadow: true, receiveShadow: true });
+  propGroups.shopRows = buildInstancedGroup(propsGroup, shopRowModel, POLYFORK_SHOP_ROWS, { name: 'pf_shopRows', castShadow: true, receiveShadow: true });
+  propGroups.fountains = buildInstancedGroup(propsGroup, parkFountainModel, POLYFORK_FOUNTAINS, { name: 'pf_fountains', castShadow: true, receiveShadow: true });
+
+  // Register lightweight runtime AABBs so players/cars collide naturally with placed 3D storefronts
+  if (colliders?.cells) {
+    const cellSize = Number(colliders.cellSize) || 200;
+    const allShowcase = [...POLYFORK_BANKS, ...POLYFORK_CORNER_SHOPS, ...POLYFORK_DINERS, ...POLYFORK_SHOP_ROWS, ...POLYFORK_FOUNTAINS];
+    for (const b of allShowcase) {
+      const r = b.colRad || 4.0;
+      const key = `${Math.floor(b.x / cellSize)}_${Math.floor(b.z / cellSize)}`;
+      if (!colliders.cells[key]) colliders.cells[key] = [];
+      colliders.cells[key].push([b.x - r, b.z - r, b.x + r, b.z + r]);
+    }
+  }
+
+  // --- Phase 4: Sunny Free-City NYC Zebra Crosswalks (single InstancedMesh!) ---
+  const CROSSWALK_INTERSECTIONS = [
+    // Times Square (6 real intersections)
+    [-3.3, 2.1, -2.081, 2.623, 12.2, 12.2],
+    [74.2, -134.2, -2.079, 2.657, 9.1, 18.3],
+    [33.3, -157.0, -2.079, 2.863, 9.1, 18.3],
+    [37.9, -64.7, -2.081, 2.660, 10.4, 15.2],
+    [-81.0, 142.4, 2.637, -2.077, 18.3, 10.7],
+    [-43.5, 72.5, 2.623, -2.077, 12.2, 9.1],
+    // Central Park South (6 real intersections)
+    [221.2, -969.5, 2.615, -2.079, 21.3, 18.3],
+    [264.6, -1044.2, 2.615, -2.088, 21.3, 11.6],
+    [308.1, -921.9, -2.079, 3.013, 18.3, 18.3],
+    [277.0, -1219.0, -3.130, -2.078, 12.2, 15.2],
+    [377.7, -1253.7, -2.085, 2.628, 9.1, 18.3],
+    [416.5, -1324.0, -2.078, 2.637, 9.1, 18.3],
+    // Wall St / FiDi (6 real intersections)
+    [-2232.0, 5616.7, 2.594, -1.963, 10.7, 7.5],
+    [-2211.4, 5582.9, 2.594, 0.942, 10.7, 7.5],
+    [-2124.8, 5653.9, -0.435, 0.879, 12.8, 7.9],
+    [-2173.6, 5610.4, 0.843, -0.456, 7.5, 7.5],
+    [-2025.8, 5735.9, 0.961, 2.548, 7.5, 7.5],
+    [-2279.4, 5692.8, 2.585, -2.095, 10.4, 11.0],
+  ];
+  const crosswalkMats = [];
+  for (const [ix, iz, yaw0, yaw1, w0, w1] of CROSSWALK_INTERSECTIONS) {
+    const approaches = [
+      { yaw: yaw0, span: w0, offset: Math.max(5.2, w1 * 0.5 + 1.8) },
+      { yaw: yaw1, span: w1, offset: Math.max(5.2, w0 * 0.5 + 1.8) },
+    ];
+    for (const app of approaches) {
+      const fx = Math.sin(app.yaw);
+      const fz = Math.cos(app.yaw);
+      const rx = fz;
+      const rz = -fx;
+      const nBars = Math.max(4, Math.min(10, Math.floor((app.span - 1.2) / 1.25)));
+      const barPitch = Math.min(1.35, (app.span - 1.0) / nBars);
+      for (const side of [-1, 1]) {
+        const bx = ix + fx * side * app.offset;
+        const bz = iz + fz * side * app.offset;
+        for (let k = 0; k < nBars; k++) {
+          const lat = (k - (nBars - 1) * 0.5) * barPitch;
+          crosswalkMats.push({ x: bx + rx * lat, z: bz + rz * lat, yaw: app.yaw });
+        }
+      }
+    }
+  }
+  if (crosswalkMats.length > 0) {
+    const stripeGeo = new THREE.PlaneGeometry(0.56, 3.15);
+    stripeGeo.rotateX(-Math.PI / 2);
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: 0xf4f7fb,
+      roughness: 0.78,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -6,
+      polygonOffsetUnits: -6,
+    });
+    const crosswalkInst = new THREE.InstancedMesh(stripeGeo, stripeMat, crosswalkMats.length);
+    crosswalkInst.name = 'nyc_crosswalks';
+    crosswalkInst.receiveShadow = true;
+    crosswalkInst.frustumCulled = false;
+    const cm = new THREE.Matrix4();
+    const cRot = new THREE.Quaternion();
+    const cPos = new THREE.Vector3();
+    const cScl = new THREE.Vector3(1, 1, 1);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < crosswalkMats.length; i++) {
+      const s = crosswalkMats[i];
+      cPos.set(s.x, 0.34, s.z);
+      cRot.setFromAxisAngle(yAxis, s.yaw);
+      cm.compose(cPos, cRot, cScl);
+      crosswalkInst.setMatrixAt(i, cm);
+    }
+    crosswalkInst.instanceMatrix.needsUpdate = true;
+    propsGroup.add(crosswalkInst);
+    propGroups.crosswalks = [crosswalkInst];
+  }
+
+  // --- Phase 4: 42 Instanced Colorful Outdoor Café Umbrella Tables ---
+  const CAFE_UMBRELLA_SPOTS = [
+    [37.4, -116.4], [41.7, -113.9], [37.4, -111.4], [34.9, -120.7], [41.9, -108.6],
+    [20.9, 209.2], [-54.1, 121.9], [-51.3, 126.4], [-54.6, 114.1],
+    [194.1, 489.0], [199.1, 489.0], [196.6, 493.3], [191.6, 493.3], [189.1, 489.0], [191.6, 484.7],
+    [404.0, -1109.0], [412.5, -1107.3], [395.5, -1107.3], [418.7, -1130.5],
+    [-2162.4, 5528.9], [-2167.4, 5528.9], [-2164.9, 5524.6],
+    [-1263.9, 3887.1], [-219.3, 939.6], [-219.3, 931.6],
+    [-64.0, 88.0], [-66.5, 92.3], [-69.0, 88.0], [-71.8, 92.5],
+    [10.0, -59.0], [10.0, -64.0], [6.5, -61.5],
+    [-28.0, 92.0], [-23.0, 92.0],
+    [168.0, 444.0], [173.0, 444.0], [170.5, 448.3],
+    [-2195.0, 5542.0], [-2197.5, 5546.3],
+    [-1436.0, 3646.0], [-1431.0, 3646.0],
+    [425.0, -1144.0],
+  ];
+  const UMBRELLA_COLORS = [0xe84a43, 0x1fb5ad, 0xf7c631, 0x27a85e, 0x2563eb];
+  if (CAFE_UMBRELLA_SPOTS.length > 0) {
+    // Crisp ribbed shading texture so tinted canopies read like sunlit fabric umbrellas
+    const uCan = document.createElement('canvas');
+    uCan.width = 256;
+    uCan.height = 64;
+    const uCtx = uCan.getContext('2d');
+    for (let s = 0; s < 8; s++) {
+      uCtx.fillStyle = s % 2 === 0 ? '#ffffff' : '#d6dde8';
+      uCtx.fillRect(s * 32, 0, 32, 64);
+      uCtx.fillStyle = 'rgba(0,0,0,0.12)';
+      uCtx.fillRect(s * 32, 0, 2, 64);
+    }
+    const uTex = new THREE.CanvasTexture(uCan);
+    uTex.colorSpace = THREE.SRGBColorSpace;
+
+    const uCount = CAFE_UMBRELLA_SPOTS.length;
+    const poleGeo = new THREE.CylinderGeometry(0.04, 0.045, 2.40, 6);
+    poleGeo.translate(0, 1.20, 0);
+    const tableGeo = new THREE.CylinderGeometry(0.62, 0.58, 0.06, 12);
+    tableGeo.translate(0, 0.78, 0);
+    const canopyGeo = new THREE.ConeGeometry(1.40, 0.56, 8);
+    canopyGeo.translate(0, 2.42, 0);
+    const valanceGeo = new THREE.CylinderGeometry(1.38, 1.38, 0.09, 8, 1, true);
+    valanceGeo.translate(0, 2.13, 0);
+    const stoolGeo = new THREE.CylinderGeometry(0.22, 0.18, 0.46, 8);
+    stoolGeo.translate(0, 0.23, 0);
+
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3342, roughness: 0.48, metalness: 0.55 });
+    const tableMat = new THREE.MeshStandardMaterial({ color: 0xf8f6f0, roughness: 0.45, metalness: 0.08 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: uTex, roughness: 0.72, metalness: 0.02, side: THREE.DoubleSide });
+    const valanceMat = new THREE.MeshStandardMaterial({ color: 0xfffdf8, roughness: 0.75, metalness: 0.0, side: THREE.DoubleSide });
+    const stoolMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.25 });
+
+    const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, uCount);
+    const tableInst = new THREE.InstancedMesh(tableGeo, tableMat, uCount);
+    const canopyInst = new THREE.InstancedMesh(canopyGeo, canopyMat, uCount);
+    const valanceInst = new THREE.InstancedMesh(valanceGeo, valanceMat, uCount);
+    const stoolInst = new THREE.InstancedMesh(stoolGeo, stoolMat, uCount * 2);
+    poleInst.name = 'cafe_poles';
+    tableInst.name = 'cafe_tables';
+    canopyInst.name = 'cafe_umbrellas';
+    valanceInst.name = 'cafe_valances';
+    stoolInst.name = 'cafe_stools';
+    for (const im of [poleInst, tableInst, canopyInst, valanceInst, stoolInst]) {
+      im.frustumCulled = false;
+      im.receiveShadow = true;
+    }
+    canopyInst.castShadow = true;
+    tableInst.castShadow = true;
+
+    const um = new THREE.Matrix4();
+    const uRot = new THREE.Quaternion();
+    const uPos = new THREE.Vector3();
+    const uScl = new THREE.Vector3(1, 1, 1);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const uCol = new THREE.Color();
+
+    for (let i = 0; i < uCount; i++) {
+      const [ux, uz] = CAFE_UMBRELLA_SPOTS[i];
+      const yaw = hash2D(ux * 1.1, uz * 0.9) * Math.PI * 2;
+      uRot.setFromAxisAngle(yAxis, yaw);
+      uPos.set(ux, 0.02, uz);
+      um.compose(uPos, uRot, uScl);
+      poleInst.setMatrixAt(i, um);
+      tableInst.setMatrixAt(i, um);
+      canopyInst.setMatrixAt(i, um);
+      valanceInst.setMatrixAt(i, um);
+      uCol.setHex(UMBRELLA_COLORS[i % UMBRELLA_COLORS.length]);
+      canopyInst.setColorAt(i, uCol);
+
+      // Two opposing café stools tucked neatly beside each table
+      for (let s = 0; s < 2; s++) {
+        const ang = yaw + s * Math.PI + 0.35;
+        uPos.set(ux + Math.cos(ang) * 0.88, 0.02, uz + Math.sin(ang) * 0.88);
+        um.compose(uPos, uRot, uScl);
+        stoolInst.setMatrixAt(i * 2 + s, um);
+      }
+    }
+    for (const im of [poleInst, tableInst, canopyInst, valanceInst, stoolInst]) {
+      im.instanceMatrix.needsUpdate = true;
+    }
+    if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
+    propsGroup.add(poleInst, tableInst, canopyInst, valanceInst, stoolInst);
+    propGroups.cafeUmbrellas = [poleInst, tableInst, canopyInst, valanceInst, stoolInst];
+  }
+
   // --- Real Manhattan Venue Storefront Awnings, Sign Totems & Floating POI Badges ---
   const venuesGroup = new THREE.Group();
   venuesGroup.name = 'manhattan_venues';
@@ -1544,20 +1788,31 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   const totemSignGeo = new THREE.BoxGeometry(2.8, 1.15, 0.28);
   totemSignGeo.translate(0, 4.35, 0);
 
-  const validVenues = venues.filter((v) => Number.isFinite(v?.sidewalkX ?? v?.x) && Number.isFinite(v?.sidewalkZ ?? v?.z));
+  const validVenues = venues.filter((v) => {
+    const vx = v?.sidewalkX ?? v?.x;
+    const vz = v?.sidewalkZ ?? v?.z;
+    if (!Number.isFinite(vx) || !Number.isFinite(vz)) return false;
+    if (v.type !== 'park' && v.type !== 'subway' && vx > 180 && vz < -1090 && vz > -3100) return false;
+    return true;
+  });
   const placedVenues = validVenues.filter((v) => isClearOfSpawns(v.sidewalkX ?? v.x, v.sidewalkZ ?? v.z, 14));
+
+  // Select up to 24 curated storefront venues for crisp 3D CanvasTexture double-sided signboards
+  const signboardPriority = {
+    bank: 10, cafe: 9, diner: 9, grocery: 9, bodega: 9, pizza: 8, bakery: 8, pharmacy: 8, office: 6, apartment: 5,
+  };
+  const signboardVenues = placedVenues
+    .filter((v) => v.source === 'curated' && v.type !== 'park')
+    .sort((a, b) => (signboardPriority[b.type] || 0) - (signboardPriority[a.type] || 0))
+    .slice(0, 24);
+  const signboardIds = new Set(signboardVenues.map((v) => v.id));
+  const totemVenues = placedVenues.filter((v) => !signboardIds.has(v.id));
+  const signboardMats = [];
 
   if (placedVenues.length > 0) {
     const awningMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0.08 });
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.5, metalness: 0.5 });
-    const signMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.12 });
-
     const awningInst = new THREE.InstancedMesh(awningGeo, awningMat, placedVenues.length);
-    const postInst = new THREE.InstancedMesh(totemPostGeo, postMat, placedVenues.length);
-    const signInst = new THREE.InstancedMesh(totemSignGeo, signMat, placedVenues.length);
     awningInst.frustumCulled = false;
-    postInst.frustumCulled = false;
-    signInst.frustumCulled = false;
 
     const m = new THREE.Matrix4();
     const rot = new THREE.Quaternion();
@@ -1573,25 +1828,146 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       rot.setFromAxisAngle(yAxis, yaw);
       m.compose(new THREE.Vector3(vx, 3.35, vz), rot, unit);
       awningInst.setMatrixAt(i, m);
-      m.compose(new THREE.Vector3(vx, 0.30, vz), rot, unit);
-      postInst.setMatrixAt(i, m);
-      signInst.setMatrixAt(i, m);
 
       const hex = VENUE_TYPE_COLOR[v.type] || 0x3b82f6;
       tmpCol.setHex(hex);
       awningInst.setColorAt(i, tmpCol);
-      signInst.setColorAt(i, tmpCol);
     }
     awningInst.instanceMatrix.needsUpdate = true;
-    postInst.instanceMatrix.needsUpdate = true;
-    signInst.instanceMatrix.needsUpdate = true;
     if (awningInst.instanceColor) awningInst.instanceColor.needsUpdate = true;
-    if (signInst.instanceColor) signInst.instanceColor.needsUpdate = true;
-    venuesGroup.add(awningInst, postInst, signInst);
+    venuesGroup.add(awningInst);
+
+    // Generic colored totem poles/signs only for venues without a dedicated 3D text signboard
+    if (totemVenues.length > 0) {
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.5, metalness: 0.5 });
+      const signMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42, metalness: 0.12 });
+      const postInst = new THREE.InstancedMesh(totemPostGeo, postMat, totemVenues.length);
+      const signInst = new THREE.InstancedMesh(totemSignGeo, signMat, totemVenues.length);
+      postInst.frustumCulled = false;
+      signInst.frustumCulled = false;
+      for (let i = 0; i < totemVenues.length; i++) {
+        const v = totemVenues[i];
+        const vx = v.sidewalkX ?? v.x;
+        const vz = v.sidewalkZ ?? v.z;
+        const yaw = Math.floor(hash2D(vx, vz) * 4) * (Math.PI * 0.5);
+        rot.setFromAxisAngle(yAxis, yaw);
+        m.compose(new THREE.Vector3(vx, 0.30, vz), rot, unit);
+        postInst.setMatrixAt(i, m);
+        signInst.setMatrixAt(i, m);
+        tmpCol.setHex(VENUE_TYPE_COLOR[v.type] || 0x3b82f6);
+        signInst.setColorAt(i, tmpCol);
+      }
+      postInst.instanceMatrix.needsUpdate = true;
+      signInst.instanceMatrix.needsUpdate = true;
+      if (signInst.instanceColor) signInst.instanceColor.needsUpdate = true;
+      venuesGroup.add(postInst, signInst);
+    }
   }
 
-  // Create pooled DOM badges (max 12 visible nearest venues at once for clean Free-City UI!)
-  const MAX_VENUE_BADGES = 12;
+  // Bold double-sided 3D CanvasTexture facade signboards (5.2m x 1.25m above y=4.5m, never mirrored!)
+  if (signboardVenues.length > 0) {
+    const boardW = 5.2;
+    const boardH = 1.25;
+    const boardCenterY = 5.25;
+    const frameGeo = new THREE.BoxGeometry(boardW + 0.16, boardH + 0.16, 0.18);
+    const faceGeo = new THREE.PlaneGeometry(boardW, boardH);
+    const sPostGeo = new THREE.CylinderGeometry(0.11, 0.14, 4.35, 6);
+    sPostGeo.translate(0, 2.175, 0);
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x162033, roughness: 0.45, metalness: 0.65 });
+    const frameInst = new THREE.InstancedMesh(frameGeo, frameMat, signboardVenues.length);
+    const sPostInst = new THREE.InstancedMesh(sPostGeo, frameMat, signboardVenues.length);
+    frameInst.frustumCulled = false;
+    sPostInst.frustumCulled = false;
+
+    const fm = new THREE.Matrix4();
+    const fRot = new THREE.Quaternion();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const unit = new THREE.Vector3(1, 1, 1);
+
+    for (let i = 0; i < signboardVenues.length; i++) {
+      const v = signboardVenues[i];
+      const vx = v.sidewalkX ?? v.x;
+      const vz = v.sidewalkZ ?? v.z;
+      const dx = vx - v.x;
+      const dz = vz - v.z;
+      const yaw = (dx * dx + dz * dz > 1.0)
+        ? Math.atan2(dx, dz)
+        : Math.floor(hash2D(vx, vz) * 4) * (Math.PI * 0.5);
+
+      fRot.setFromAxisAngle(yAxis, yaw);
+      fm.compose(new THREE.Vector3(vx, boardCenterY, vz), fRot, unit);
+      frameInst.setMatrixAt(i, fm);
+      fm.compose(new THREE.Vector3(vx, 0.30, vz), fRot, unit);
+      sPostInst.setMatrixAt(i, fm);
+
+      const accentHex = v.color || '#3b82f6';
+      const badgeTxt = (v.badge || String(v.type || 'SHOP')).toUpperCase();
+      const titleTxt = String(v.name || badgeTxt).toUpperCase();
+
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 128;
+      const ctx = c.getContext('2d');
+
+      // Deep slate signboard panel with crisp category accent bar & trim border
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 512, 128);
+      ctx.fillStyle = accentHex;
+      ctx.fillRect(0, 0, 26, 128);
+      ctx.fillRect(0, 114, 512, 14);
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, 508, 124);
+
+      // Category tag pill
+      ctx.fillStyle = accentHex;
+      ctx.font = 'bold 20px system-ui, "Segoe UI", sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeTxt, 44, 34);
+
+      // Auto-sized crisp white bold venue title
+      let fontSize = 44;
+      ctx.font = `900 ${fontSize}px system-ui, "Segoe UI", sans-serif`;
+      while (fontSize > 22 && ctx.measureText(titleTxt).width > 448) {
+        fontSize -= 2;
+        ctx.font = `900 ${fontSize}px system-ui, "Segoe UI", sans-serif`;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(titleTxt, 44, 78);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = anisotropy;
+
+      const faceMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: 0xffffff,
+        emissiveMap: tex,
+        emissiveIntensity: initialPreset.signboardEmissive ?? 0.16,
+        roughness: 0.36,
+        metalness: 0.08,
+      });
+      signboardMats.push(faceMat);
+
+      const holder = new THREE.Group();
+      holder.position.set(vx, boardCenterY, vz);
+      holder.rotation.y = yaw;
+      const front = new THREE.Mesh(faceGeo, faceMat);
+      front.position.z = 0.10;
+      const back = new THREE.Mesh(faceGeo, faceMat);
+      back.position.z = -0.10;
+      back.rotation.y = Math.PI;
+      holder.add(front, back);
+      venuesGroup.add(holder);
+    }
+    frameInst.instanceMatrix.needsUpdate = true;
+    sPostInst.instanceMatrix.needsUpdate = true;
+    venuesGroup.add(frameInst, sPostInst);
+  }
+
+  // Create pooled DOM badges (max 10 cleanest nearest non-overlapping venues at once!)
+  const MAX_VENUE_BADGES = 10;
   const venueBadges = [];
   for (let i = 0; i < MAX_VENUE_BADGES; i++) {
     const el = document.createElement('div');
@@ -1607,14 +1983,15 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   }
   const _venueProj = new THREE.Vector3();
 
-  function updateVenueLabels(camera, width, height, enabled = true) {
+  function updateVenueLabels(camera, width, height, enabled = true, boostMode = false, highlightCategory = null) {
     if (!enabled || !camera || !placedVenues.length) {
       for (const b of venueBadges) b.el.style.display = 'none';
       return;
     }
     const cx = camera.position.x;
     const cz = camera.position.z;
-    const maxD2 = 220 * 220;
+    const maxRange = boostMode ? 280 : 210;
+    const maxD2 = maxRange * maxRange;
     const near = [];
     for (let i = 0; i < placedVenues.length; i++) {
       const v = placedVenues[i];
@@ -1623,28 +2000,73 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       const d2 = (vx - cx) * (vx - cx) + (vz - cz) * (vz - cz);
       if (d2 <= maxD2) near.push({ v, vx, vz, d2 });
     }
-    near.sort((a, b) => (a.d2 - b.d2) - ((a.v.source === 'curated' ? 1200 : 0) - (b.v.source === 'curated' ? 1200 : 0)));
+    near.sort((a, b) => {
+      const aScore = a.d2 - (a.v.source === 'curated' ? 1800 : 0) - (highlightCategory && a.v.type === highlightCategory ? 9000 : 0);
+      const bScore = b.d2 - (b.v.source === 'curated' ? 1800 : 0) - (highlightCategory && b.v.type === highlightCategory ? 9000 : 0);
+      return aScore - bScore;
+    });
 
+    const placedRects = [];
+    const padX = 6;
+    const padY = 4;
+    const pillH = 24;
     let shown = 0;
+
     for (let i = 0; i < near.length && shown < MAX_VENUE_BADGES; i++) {
       const { v, vx, vz, d2 } = near[i];
-      _venueProj.set(vx, 5.8, vz).project(camera);
+      _venueProj.set(vx, 6.2, vz).project(camera);
       if (_venueProj.z < -1 || _venueProj.z > 1) continue;
       const sx = (_venueProj.x * 0.5 + 0.5) * width;
       const sy = (-_venueProj.y * 0.5 + 0.5) * height;
-      if (sx < 54 || sx > width - 54 || sy < 44 || sy > height - 86) continue;
-      if (sx < 325 && sy < 190) continue;
-      if (sx > width - 295 && sy < 395) continue;
+
+      const labelText = v.name || '';
+      const pillW = Math.min(220, 62 + labelText.length * 6.5);
+      const x0 = sx - pillW * 0.5 - padX;
+      const x1 = sx + pillW * 0.5 + padX;
+      const y0 = sy - pillH - padY;
+      const y1 = sy + padY;
+
+      // Viewport safe margins
+      if (sx < 54 || sx > width - 54 || sy < 44 || sy > height - 72) continue;
+      if (x0 < 10 || x1 > width - 10 || y0 < 10 || y1 > height - 60) continue;
+
+      // HUD exclusion zones (point + AABB checks so pills never clip under cards)
+      if ((sx < 340 && sy < 210) || (x0 < 340 && y0 < 210)) continue;                         // Top-left card
+      if ((sx > width - 480 && sy < 115) || (x1 > width - 480 && y0 < 115)) continue;         // Top-right nav chips
+      if ((sx > width - 315 && sy < 445) || (x1 > width - 315 && y0 < 445)) continue;         // Top-right buttons + DQN card
+      if ((sx < 220 && sy > height - 220) || (x0 < 220 && y1 > height - 220)) continue;       // Bottom-left minimap
+      if ((sx > width - 255 && sy > height - 155) || (x1 > width - 255 && y1 > height - 155)) continue; // Bottom-right speed card
+
+      // Screen-space AABB collision culling against already placed badges
+      let overlaps = false;
+      for (let j = 0; j < placedRects.length; j++) {
+        const r = placedRects[j];
+        if (!(x1 < r.x0 || x0 > r.x1 || y1 < r.y0 || y0 > r.y1)) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) continue;
+      placedRects.push({ x0, x1, y0, y1 });
+
       const b = venueBadges[shown++];
+      const isMatch = Boolean(highlightCategory && v.type === highlightCategory);
       const col = v.color || '#3b82f6';
       b.tag.textContent = v.badge || String(v.type || 'SHOP').toUpperCase();
-      b.tag.style.background = col;
-      b.nm.textContent = v.name;
-      b.el.style.borderColor = col;
+      b.tag.style.background = boostMode ? '#0284c7' : col;
+      b.nm.textContent = labelText;
+      b.el.style.borderColor = boostMode || isMatch ? '#40d9ff' : col;
+      b.el.style.boxShadow = boostMode || isMatch
+        ? '0 0 14px rgba(64, 217, 255, 0.48)'
+        : '0 4px 14px rgba(0, 0, 0, 0.26)';
       b.el.style.left = `${Math.round(sx)}px`;
       b.el.style.top = `${Math.round(sy)}px`;
       const dist = Math.sqrt(d2);
-      b.el.style.opacity = dist < 85 ? '0.96' : String(Math.max(0.45, 1 - (dist - 85) / 80).toFixed(2));
+      const fadeStart = boostMode ? 120 : 85;
+      const fadeSpan = Math.max(1, maxRange - fadeStart);
+      b.el.style.opacity = dist < fadeStart
+        ? (boostMode || isMatch ? '0.99' : '0.96')
+        : String(Math.max(0.45, 1 - (dist - fadeStart) / fadeSpan).toFixed(2));
       b.el.style.display = 'flex';
     }
     for (let i = shown; i < MAX_VENUE_BADGES; i++) {
@@ -1721,6 +2143,10 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     }
     for (const entry of landmarkWindowMats) {
       entry.mat.emissiveIntensity = preset.landmarkWindow * entry.factor;
+    }
+    const signEmit = preset.signboardEmissive ?? (key === 'night' ? 0.78 : key === 'dusk' ? 0.52 : 0.16);
+    for (const mat of signboardMats) {
+      mat.emissiveIntensity = signEmit;
     }
     roadMaterial.color.setHex(preset.roadColor || 0x626875);
     roadMaterial.roughness = preset.roadRoughness;

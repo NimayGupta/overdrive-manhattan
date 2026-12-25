@@ -13,6 +13,8 @@ import { QwenClient } from './qwen.js';
 import { buildManhattanWorld } from './world.js';
 import { VehicleSystem } from './vehicles.js';
 import { CharacterSystem } from './characters.js';
+import { GameplaySystem } from './gameplay.js';
+import { CityAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -72,11 +74,14 @@ if (MeshoptDecoder) {
 
 // --- Game State ---
 const qwen = new QwenClient();
+const audio = new CityAudio();
 let world = null;
 let vehicles = null;
 let characters = null;
+let gameplay = null;
 let minimapImg = null;
-let mode = 'loading'; // 'loading' | 'title' | 'play' | 'chat'
+let mode = 'loading'; // 'loading' | 'title' | 'play' | 'chat' | 'places'
+let activeDirCat = 'all';
 let inCar = true;
 let camMode = 0; // 0: chase, 1: wide chase, 2: helicopter skyline
 let camYawOffset = 0;
@@ -89,7 +94,6 @@ let timeIdx = 0;
 const TIME_MODES = ['day', 'dusk', 'night'];
 let showVenueLabels = true;
 let inspectedCitizenId = null;
-let playerCash = 1250;
 const keys = new Set();
 let activeChatNpc = null;
 let chatterItems = [];
@@ -146,6 +150,8 @@ function teleportTo(lmKey) {
   const res = world.resolveCircle(p.x, p.z, 2.2);
   vehicles.teleportPlayerCar(res.x, res.z, lm.yaw);
   characters.placePlayer(res.x + 2.8, res.z, lm.yaw);
+  currentCamPos.set(res.x - Math.sin(lm.yaw) * 10, 4.0, res.z - Math.cos(lm.yaw) * 10);
+  currentLookAt.set(res.x, 2.5, res.z);
   toast(`Teleported to ${lm.name}`, 2.4);
   if (mode === 'title') enterPlay();
 }
@@ -163,10 +169,139 @@ function cycleTimeOfDay() {
 }
 
 function enterPlay() {
+  audio.unlock();
+  audio.play('ally');
   mode = 'play';
   document.body.classList.remove('title-mode', 'loading-mode');
   if ($('title-overlay')) $('title-overlay').hidden = true;
-  toast('Welcome to Manhattan! [C] Switch Car · [T] Talk · [V] Cam · [N] Time', 4.5);
+  toast('Welcome to Free City! [B] Venues · [G] Shades · [M] Places · [T] Talk', 4.5);
+}
+
+function toggleGlasses() {
+  if (!gameplay) return;
+  audio.unlock();
+  const on = gameplay.toggleGlassesMode();
+  audio.play('glasses');
+  if ($('glasses-overlay')) $('glasses-overlay').hidden = !on;
+  $('btn-shades')?.classList.toggle('active', on);
+  toast(on ? 'Free-City Shades ON — AR coins & venue scan boosted!' : 'Free-City Shades OFF', 2.2);
+}
+
+async function renderEconomyChart() {
+  const cv = $('econ-chart');
+  const leg = $('econ-legend');
+  if (!cv || !leg) return;
+  const ctx = cv.getContext('2d');
+  const w = cv.width;
+  const h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(10, 18, 34, 0.9)';
+  ctx.fillRect(0, 0, w, h);
+  try {
+    const r = await fetch('/economy-history', { cache: 'no-store' });
+    if (!r.ok) throw new Error('offline');
+    const data = await r.json();
+    const hist = data?.history || [];
+    if (hist.length < 2) {
+      leg.textContent = 'Warming up economy data…';
+      return;
+    }
+    const drawSeries = (vals, color, maxV) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      vals.forEach((v, i) => {
+        const x = (i / Math.max(1, vals.length - 1)) * (w - 16) + 8;
+        const y = h - 8 - (Math.max(0, Math.min(maxV, v)) / maxV) * (h - 18);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    };
+    const moneyVals = hist.map((p) => p.avgMoney || 0);
+    const stockVals = hist.map((p) => p.foodStock || 0);
+    const allyVals = hist.map((p) => p.totalAllies || 0);
+    drawSeries(moneyVals, '#4ade80', Math.max(80, ...moneyVals) * 1.15);
+    drawSeries(stockVals, '#fbbf24', Math.max(250, ...stockVals) * 1.1);
+    drawSeries(allyVals, '#38bdf8', Math.max(120, ...allyVals) * 1.1);
+    const last = hist[hist.length - 1];
+    leg.innerHTML = `<span style="color:#4ade80">● Avg Cash $${last.avgMoney}</span><span style="color:#fbbf24">● Food Stock ${last.foodStock}</span><span style="color:#38bdf8">● Allies ${last.totalAllies}</span><span style="color:#f472b6">Trades ${last.totalTrades} · Loss ${Number(last.loss || 0).toFixed(0)}</span>`;
+  } catch {
+    leg.textContent = 'DQN economy offline (start agent_world.py)';
+  }
+}
+
+function renderPlacesList() {
+  const list = $('places-list');
+  if (!list || !gameplay || !vehicles || !characters) return;
+  const car = vehicles.getPlayerCar();
+  const pl = characters.getPlayer();
+  const fx = inCar ? car.x : pl.x;
+  const fz = inCar ? car.z : pl.z;
+  const rows = gameplay.getVenueDirectory(fx, fz, activeDirCat, 18);
+  list.replaceChildren(...rows.map((v) => {
+    const row = document.createElement('div');
+    row.className = 'place-row';
+    const b = document.createElement('span');
+    b.className = 'p-badge';
+    b.style.background = v.color || '#3b82f6';
+    b.textContent = v.badge || String(v.type).toUpperCase();
+    const nm = document.createElement('span');
+    nm.className = 'p-name';
+    nm.textContent = v.name;
+    const dist = document.createElement('span');
+    dist.className = 'p-dist';
+    dist.textContent = `${Math.round(v.dist)}m`;
+    const btnPin = document.createElement('button');
+    btnPin.className = 'mini-chip';
+    btnPin.textContent = 'Pin';
+    btnPin.addEventListener('click', () => {
+      gameplay.setWaypoint(v.x, v.z, v.name, v.color || '#40d9ff');
+      audio.play('glasses');
+      closePlaces();
+      toast(`Waypoint set: ${v.name}`, 2.6);
+    });
+    const btnGo = document.createElement('button');
+    btnGo.className = 'mini-chip';
+    btnGo.textContent = 'Go';
+    btnGo.addEventListener('click', () => {
+      // Land 16m outside the awning/signboard facing it so the chase camera sits further back in open space
+      const svx = v.sidewalkX ?? v.x;
+      const svz = v.sidewalkZ ?? v.z;
+      let target = { x: svx, z: svz + 16, yaw: Math.PI };
+      for (const [dx, dz] of [[0, 16], [0, -16], [16, 0], [-16, 0], [12, 12], [-12, 12], [12, -12], [-12, -12]]) {
+        const test = world.resolveCircle(svx + dx, svz + dz, 3.0);
+        if (!test.hit && Math.hypot(test.x - svx, test.z - svz) >= 11) {
+          target = { x: test.x, z: test.z, yaw: Math.atan2(svx - test.x, svz - test.z) };
+          break;
+        }
+      }
+      camYawOffset = 0;
+      vehicles.teleportPlayerCar(target.x, target.z, target.yaw);
+      characters.placePlayer(target.x + 2.6, target.z, target.yaw);
+      gameplay.clearWaypoint();
+      audio.play('teleport');
+      closePlaces();
+      toast(`Arrived at ${v.name} — press [B] to interact!`, 2.8);
+    });
+    row.append(b, nm, dist, btnPin, btnGo);
+    return row;
+  }));
+}
+
+function openPlaces() {
+  audio.unlock();
+  mode = 'places';
+  keys.clear();
+  if ($('places-modal')) $('places-modal').hidden = false;
+  if ($('places-sub')) $('places-sub').textContent = `${world?.venues?.length || 0} real NYC venues · Free City`;
+  renderPlacesList();
+  void renderEconomyChart();
+}
+
+function closePlaces() {
+  if ($('places-modal')) $('places-modal').hidden = true;
+  if (mode === 'places') mode = 'play';
 }
 
 function openChat(npc) {
@@ -276,7 +411,14 @@ function updateHUD(dt, carState, pState) {
   $('bar-nitro').style.width = `${Math.round(carState.nitro ?? 100)}%`;
   $('hud-fps').textContent = currentFps ? `${currentFps}` : '—';
   $('hud-ai').textContent = qwen.model;
-  if ($('hud-cash')) $('hud-cash').textContent = `$${playerCash.toLocaleString()}`;
+  if (gameplay) {
+    const st = gameplay.stats;
+    if ($('hud-cash')) $('hud-cash').textContent = `$${Math.round(st.cash).toLocaleString()}`;
+    if ($('v-lvl')) $('v-lvl').textContent = `LV ${st.level} (${st.xp}/${st.nextLevelXp})`;
+    if ($('v-food')) $('v-food').textContent = `F ${st.food.toFixed(0)}/${st.maxFood}`;
+    if ($('v-nrg')) $('v-nrg').textContent = `E ${Math.round(st.energy)}%`;
+    if ($('v-hp')) $('v-hp').textContent = `HP ${st.health.toFixed(0)}`;
+  }
 
   // Update Free-Guy Citizen Inspector (Live DQN)
   if (characters) {
@@ -328,7 +470,9 @@ function updateHUD(dt, carState, pState) {
   const promptEl = $('prompt');
   if (mode === 'play' && characters) {
     const nearNpc = characters.getNearestNPC(fx, fz, 18);
+    const nearVenue = gameplay?.getNearbyVenuePrompt(fx, fz, 26);
     const hints = [];
+    if (nearVenue) hints.push(`<kbd>${nearVenue.key}</kbd> ${nearVenue.label}${nearVenue.cost > 0 ? ` ($${nearVenue.cost})` : ''}`);
     if (nearNpc) hints.push(`<kbd>T</kbd> Talk to ${nearNpc.name}`);
     if (!inCar) {
       const dCar = Math.hypot(carState.x - pState.x, carState.z - pState.z);
@@ -466,8 +610,13 @@ window.addEventListener('resize', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  audio.unlock();
   if (document.activeElement?.id === 'chat-input') {
     if (e.code === 'Escape') closeChat();
+    return;
+  }
+  if (mode === 'places') {
+    if (e.code === 'Escape' || e.code === 'KeyM') closePlaces();
     return;
   }
   keys.add(e.code);
@@ -501,6 +650,34 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyL') {
     showVenueLabels = !showVenueLabels;
     toast(`Neighborhood signs: ${showVenueLabels ? 'ON' : 'OFF'}`, 1.8);
+  } else if (e.code === 'KeyG') {
+    toggleGlasses();
+  } else if (e.code === 'KeyM') {
+    openPlaces();
+  } else if (e.code === 'KeyU') {
+    const muted = audio.toggleMute();
+    if ($('btn-audio')) $('btn-audio').textContent = muted ? 'Muted [U]' : 'Audio [U]';
+    toast(muted ? 'City audio muted' : 'City audio ON', 1.6);
+  } else if (e.code === 'KeyB') {
+    void (async () => {
+      if (!gameplay) return;
+      const car = vehicles.getPlayerCar();
+      const pl = characters.getPlayer();
+      const fx = inCar ? car.x : pl.x;
+      const fz = inCar ? car.z : pl.z;
+      const res = await gameplay.interactWithVenue(fx, fz);
+      if (res?.toast) toast(res.toast, 2.8);
+      if (res?.soundType) audio.play(res.soundType);
+      if (res?.leveledUp) {
+        audio.play('levelup');
+        toast(`LEVEL UP! Good Guy LV ${res.level}!`, 3.2);
+      }
+      if (res?.subwayHub) {
+        teleportTo(res.subwayHub);
+        audio.play('subway');
+      }
+      void characters?.pollDqnWorld();
+    })();
   } else if (e.code === 'KeyT') {
     const car = vehicles.getPlayerCar();
     const pl = characters.getPlayer();
@@ -547,13 +724,31 @@ $('btn-signs')?.addEventListener('click', () => {
   showVenueLabels = !showVenueLabels;
   toast(`Neighborhood signs: ${showVenueLabels ? 'ON' : 'OFF'}`, 1.8);
 });
+$('btn-shades')?.addEventListener('click', toggleGlasses);
+$('btn-places')?.addEventListener('click', () => (mode === 'places' ? closePlaces() : openPlaces()));
+$('btn-places-close')?.addEventListener('click', closePlaces);
+$('btn-audio')?.addEventListener('click', () => {
+  audio.unlock();
+  const muted = audio.toggleMute();
+  if ($('btn-audio')) $('btn-audio').textContent = muted ? 'Muted [U]' : 'Audio [U]';
+  toast(muted ? 'City audio muted' : 'City audio ON', 1.6);
+});
+document.querySelectorAll('#cat-row .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#cat-row .chip').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeDirCat = btn.dataset.cat || 'all';
+    renderPlacesList();
+  });
+});
 $('btn-car')?.addEventListener('click', () => { vehicles?.cyclePlayerCar(); toast(`Switched to ${vehicles?.getPlayerCar()?.spec?.name}`, 2.0); });
 $('btn-cam')?.addEventListener('click', () => { camMode = (camMode + 1) % 3; });
 $('btn-chat-close')?.addEventListener('click', closeChat);
 
 async function sendCitizenAction(action, cost = 0) {
+  audio.unlock();
   if (!inspectedCitizenId) return;
-  if (cost > 0 && playerCash < cost) {
+  if (cost > 0 && (gameplay?.stats.cash ?? 0) < cost) {
     toast('Not enough cash!', 2.0);
     return;
   }
@@ -565,9 +760,12 @@ async function sendCitizenAction(action, cost = 0) {
     });
     const j = await r.json();
     if (j && j.ok) {
-      if (cost > 0) playerCash -= cost;
+      if (cost > 0) gameplay?.spendCash(cost);
+      const deed = gameplay?.recordGoodDeed(action === 'befriend' ? 15 : 10, action === 'befriend' ? 22 : 16);
+      audio.play(action === 'tip' ? 'tip' : action === 'feed' ? 'buy' : 'ally');
       if (j.agent) characters?.updateCitizenFromAction(j.agent);
-      toast(j.message || 'Action applied!', 2.4);
+      toast(deed?.leveledUp ? `${j.message} LEVEL UP! LV ${deed.level}!` : (j.message || 'Action applied!'), 2.6);
+      if (deed?.leveledUp) audio.play('levelup');
       void characters?.pollDqnWorld();
     } else {
       toast('DQN world offline — start agent_world.py', 2.4);
@@ -641,6 +839,8 @@ async function boot() {
     await characters.init((frac, msg) => setProgress(85 + frac * 12, msg || 'Loading characters…'));
     characters.placePlayer(tsClear.x + 2.8, tsClear.z, LANDMARKS.timesSquare.yaw);
 
+    gameplay = new GameplaySystem(scene, world, characters);
+
     setProgress(98, 'Checking local Qwen 3.5 4B AI backend…');
     await qwen.checkHealth();
     setInterval(() => { qwen.checkHealth(); }, 10000);
@@ -689,9 +889,24 @@ async function boot() {
         const curPl = characters.getPlayer();
 
         world.update(dt, inCar ? curCar.x : curPl.x, inCar ? curCar.z : curPl.z);
+        gameplay?.update(dt, elapsed, inCar ? curCar.x : curPl.x, inCar ? curCar.z : curPl.z, {
+          onCoin: (info) => {
+            audio.play('coin');
+            if (info.leveledUp) {
+              audio.play('levelup');
+              toast(`+$${info.amount} Coin! LEVEL UP! Good Guy LV ${info.level}!`, 3.0);
+            } else {
+              toast(`+$${info.amount} Free-City Coin! (+${info.xp} XP)`, 2.0);
+            }
+          },
+          onWaypointReached: (wp) => {
+            audio.play('ally');
+            toast(`Arrived near ${wp.label}! Press [B] to interact.`, 2.6);
+          },
+        });
         updateCamera(dt, curCar, curPl);
         characters.updateLabels(camera, window.innerWidth, window.innerHeight);
-        world.updateVenueLabels?.(camera, window.innerWidth, window.innerHeight, showVenueLabels && mode === 'play');
+        world.updateVenueLabels?.(camera, window.innerWidth, window.innerHeight, showVenueLabels && mode === 'play', !!gameplay?.stats.glassesMode, activeDirCat !== 'all' ? activeDirCat : null);
         updateHUD(dt, curCar, curPl);
         void runGossipTick(curCar, curPl);
 

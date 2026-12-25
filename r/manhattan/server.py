@@ -113,7 +113,7 @@ class ManhattanHandler(http.server.BaseHTTPRequestHandler):
         if clean == "/health":
             self._proxy_upstream(QWEN_UPSTREAM, "GET")
             return
-        if clean in ("/health-world", "/world-state") or clean.startswith("/agent/"):
+        if clean in ("/health-world", "/world-state", "/economy-history") or clean.startswith("/agent/"):
             self._proxy_upstream(DQN_UPSTREAM, "GET")
             return
         fpath = self._safe_path(self.path)

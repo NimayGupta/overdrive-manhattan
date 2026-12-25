@@ -56,6 +56,8 @@ def clean_name(raw: str, fallback: str) -> str:
         for tok in ("Nyc", "Usa", "Llc", "Inc", "Dba", "Cvs", "Atm", "Nyu", "Mta", "Ymca", "Fidi"):
             s = re.sub(rf"\b{tok}\b", tok.upper() if tok in ("Nyc", "Usa", "Cvs", "Atm", "Nyu", "Mta", "Ymca") else ("FiDi" if tok == "Fidi" else tok), s)
         s = re.sub(r"\b(?:Llc|Inc|Corp|Ltd)\.?\b", "", s).strip(" ,.-")
+    # Fix title-cased contractions/possessives after apostrophes (e.g., Gregory'S -> Gregory's)
+    s = re.sub(r"'(S|T|D|M|Re|Ll|Ve)\b", lambda m: "'" + m.group(1).lower(), s)
     return s[:38] or fallback
 
 
@@ -156,7 +158,7 @@ def make_curated_anchors() -> list[dict]:
     """
     raw = [
         # Times Square / Midtown core (right around player spawn!)
-        ("free-city-bank-ts", "Free City Bank", "bank", 40.75845, -73.98455, "BANK", "#2563EB"),
+        ("free-city-bank-ts", "Free City Bank", "bank", 40.758648, -73.985263, "BANK", "#2563EB"),
         ("midtown-market-ts", "Midtown Market Grocery", "grocery", 40.75710, -73.98470, "GROCERY", "#27A85E"),
         ("corner-bodega-45", "45th St Corner Bodega", "bodega", 40.75780, -73.98665, "BODEGA", "#16A34A"),
         ("bluebird-coffee-ts", "Bluebird Coffee", "cafe", 40.75890, -73.98605, "COFFEE", "#1FB5AD"),
