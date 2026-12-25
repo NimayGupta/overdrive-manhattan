@@ -975,6 +975,8 @@ export class VehicleSystem {
       vz: 0,
       speed: 0,
       steerAngle: 0,
+      steerInput: 0,
+      throttleInput: 0,
       pitch: 0,
       roll: 0,
       nitro: prevNitro,
@@ -1021,6 +1023,8 @@ export class VehicleSystem {
     p.pitch = 0;
     p.roll = 0;
     p.steerAngle = 0;
+    p.steerInput = 0;
+    p.throttleInput = 0;
     p.isBoosting = false;
     p.isBraking = false;
     p.isDrifting = false;
@@ -1041,6 +1045,7 @@ export class VehicleSystem {
       speed: p.speed,
       mesh: p.mesh,
       nitro: p.nitro,
+      steerInput: p.steerInput || 0,
       spec: p.spec,
     };
   }
@@ -1376,6 +1381,15 @@ export class VehicleSystem {
       ? this._readInput(rawInput)
       : { throttle: 0, steer: 0, handbrake: true, nitro: false };
 
+    // Smooth steering & throttle inputs so keyboard driving feels fluid instead of binary snapping.
+    const steerRate = Math.abs(steer) > Math.abs(p.steerInput || 0) ? 7.5 : 10.5;
+    p.steerInput = THREE.MathUtils.lerp(p.steerInput || 0, steer, 1 - Math.exp(-steerRate * dt));
+    if (Math.abs(steer) < 0.01 && Math.abs(p.steerInput) < 0.008) p.steerInput = 0;
+
+    const thrRate = Math.abs(throttle) > Math.abs(p.throttleInput || 0) ? 8.5 : 11.0;
+    p.throttleInput = THREE.MathUtils.lerp(p.throttleInput || 0, throttle, 1 - Math.exp(-thrRate * dt));
+    if (Math.abs(throttle) < 0.01 && Math.abs(p.throttleInput) < 0.01) p.throttleInput = 0;
+
     let fx = Math.sin(p.yaw);
     let fz = Math.cos(p.yaw);
     let rx = -fz;
@@ -1394,53 +1408,56 @@ export class VehicleSystem {
     }
     p.isBoosting = isBoosting;
 
-    const accelMul = isBoosting ? 1.65 : 1.0;
-    const maxFwd = spec.maxSpeed * (isBoosting ? 1.38 : 1.0);
-    const maxRev = spec.maxSpeed * 0.36;
+    const accelMul = isBoosting ? 1.60 : 1.0;
+    const maxFwd = spec.maxSpeed * (isBoosting ? 1.35 : 1.0);
+    const maxRev = spec.maxSpeed * 0.28;
 
     let isBraking = false;
     if (throttle > 0) {
-      if (fwdVel < -1.0) {
-        fwdVel += throttle * spec.accel * 2.2 * dt;
+      if (fwdVel < -0.6) {
+        fwdVel += throttle * spec.accel * 2.6 * dt;
         isBraking = true;
       } else {
-        fwdVel += throttle * spec.accel * accelMul * dt;
+        fwdVel += p.throttleInput * spec.accel * accelMul * dt;
       }
     } else if (throttle < 0) {
-      if (fwdVel > 1.0) {
-        fwdVel += throttle * spec.accel * 2.35 * dt;
+      if (fwdVel > 0.6) {
+        fwdVel += throttle * spec.accel * 2.5 * dt;
         isBraking = true;
       } else {
-        fwdVel += throttle * spec.accel * 0.56 * dt;
+        fwdVel += p.throttleInput * spec.accel * 0.38 * dt;
         isBraking = true;
       }
     } else {
-      const coastDrag = inCar ? 1.55 : 4.2;
+      const coastDrag = inCar ? 1.15 : 4.2;
       fwdVel *= Math.exp(-coastDrag * dt);
     }
 
     if (handbrake) {
       isBraking = isBraking || Math.abs(fwdVel) > 0.8;
-      const hbDrag = inCar ? (Math.abs(fwdVel) > 12 ? 2.1 : 3.8) : 5.4;
+      const hbDrag = inCar ? (Math.abs(fwdVel) > 12 ? 1.85 : 3.6) : 5.4;
       fwdVel *= Math.exp(-hbDrag * dt);
     }
     if (!inCar && Math.abs(fwdVel) < 0.12) {
       fwdVel = 0;
       latVel = 0;
+    } else if (inCar && throttle === 0 && Math.abs(fwdVel) < 0.08) {
+      fwdVel = 0;
     }
 
     fwdVel = THREE.MathUtils.clamp(fwdVel, -maxRev, maxFwd);
 
-    // Speed-sensitive steering (left = +steer = +yaw around +Y when forward is +Z).
+    // Smooth speed-sensitive Ackermann-style steering (uses smoothed steerInput for BOTH wheels & yaw).
     const absSpd = Math.abs(fwdVel);
-    const maxVisualSteer = THREE.MathUtils.lerp(0.54, 0.25, THREE.MathUtils.clamp(absSpd / 45, 0, 1));
-    p.steerAngle = THREE.MathUtils.lerp(p.steerAngle, steer * maxVisualSteer, 1 - Math.exp(-14 * dt));
+    const maxVisualSteer = THREE.MathUtils.lerp(0.56, 0.24, THREE.MathUtils.clamp(absSpd / 48, 0, 1));
+    p.steerAngle = p.steerInput * maxVisualSteer;
 
-    const speedFactor = THREE.MathUtils.clamp(absSpd / 8.5, 0, 1);
-    const highSpeedTaper = 1.0 / (1.0 + absSpd * 0.015);
-    const driftTurnBoost = handbrake ? 1.55 : 1.0;
-    const dirSign = fwdVel >= -0.2 ? 1 : -1;
-    const yawRate = steer * 2.48 * speedFactor * highSpeedTaper * driftTurnBoost * dirSign;
+    const u = THREE.MathUtils.clamp((absSpd - 0.35) / 4.2, 0, 1);
+    const speedFactor = u * u * (3 - 2 * u); // responsive smoothstep at city corner speeds!
+    const highSpeedTaper = 1.0 / (1.0 + absSpd * 0.022);
+    const driftTurnBoost = handbrake ? 1.45 : 1.0;
+    const dirSign = fwdVel >= -0.15 ? 1 : -1;
+    const yawRate = p.steerInput * 2.55 * speedFactor * highSpeedTaper * driftTurnBoost * dirSign;
     p.yaw += yawRate * dt;
 
     fx = Math.sin(p.yaw);
@@ -1476,10 +1493,11 @@ export class VehicleSystem {
           nextZ = res.z;
           const vn = p.vx * nx + p.vz * nz;
           if (vn < 0) {
-            p.vx -= 1.28 * vn * nx;
-            p.vz -= 1.28 * vn * nz;
-            p.vx *= 0.85;
-            p.vz *= 0.85;
+            // Smooth wall-slide along Manhattan building facades (no jarring bounce/jitter)
+            p.vx -= 1.06 * vn * nx;
+            p.vz -= 1.06 * vn * nz;
+            p.vx *= 0.94;
+            p.vz *= 0.94;
             fwdVel = p.vx * fx + p.vz * fz;
           }
         }
@@ -1495,7 +1513,7 @@ export class VehicleSystem {
     const accelInstant = (fwdVel - prevFwdVel) / dt;
     const targetPitch = THREE.MathUtils.clamp(-accelInstant * 0.0014, -0.032, 0.04);
     const targetRoll = THREE.MathUtils.clamp(
-      steer * THREE.MathUtils.clamp(absSpd / 18, 0, 1) * (handbrake ? 0.072 : 0.046),
+      p.steerInput * THREE.MathUtils.clamp(absSpd / 18, 0, 1) * (handbrake ? 0.072 : 0.046),
       -0.075,
       0.075
     );

@@ -85,6 +85,8 @@ let activeDirCat = 'all';
 let inCar = true;
 let camMode = 0; // 0: chase, 1: wide chase, 2: helicopter skyline
 let camYawOffset = 0;
+let onFootCamYaw = Math.PI;
+let lastCamDragAt = -10;
 let camPitch = 0.05;
 let camZoom = 1.0;
 let dragging = false;
@@ -148,6 +150,8 @@ function teleportTo(lmKey) {
   if (!lm || !vehicles || !characters) return;
   const p = latLonToWorld(lm.lat, lm.lon);
   const res = world.resolveCircle(p.x, p.z, 2.2);
+  camYawOffset = 0;
+  onFootCamYaw = lm.yaw;
   vehicles.teleportPlayerCar(res.x, res.z, lm.yaw);
   characters.placePlayer(res.x + 2.8, res.z, lm.yaw);
   currentCamPos.set(res.x - Math.sin(lm.yaw) * 10, 4.0, res.z - Math.cos(lm.yaw) * 10);
@@ -277,6 +281,7 @@ function renderPlacesList() {
         }
       }
       camYawOffset = 0;
+      onFootCamYaw = target.yaw;
       vehicles.teleportPlayerCar(target.x, target.z, target.yaw);
       characters.placePlayer(target.x + 2.6, target.z, target.yaw);
       gameplay.clearWaypoint();
@@ -539,11 +544,21 @@ function updateCamera(dt, carState, pState) {
   if (camMode !== 2) {
     dist += Math.min(4.2, speed * 0.055);
     const wantFov = (inCar && keys.has('ShiftLeft') && keys.has('KeyW')) ? 68 : 58;
-    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 5);
-    camera.updateProjectionMatrix();
+    if (Math.abs(wantFov - camera.fov) > 0.02) {
+      camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 5);
+      camera.updateProjectionMatrix();
+    }
   }
 
-  const yawForCam = inCar ? carState.yaw + camYawOffset : Math.PI + camYawOffset;
+  // Smoothly auto-recenter mouse-orbit offset behind the car when driving without dragging
+  if (inCar && !dragging && elapsed - lastCamDragAt > 1.15 && speed > 1.5 && Math.abs(camYawOffset) > 0.002) {
+    camYawOffset *= Math.exp(-3.2 * dt);
+    if (Math.abs(camYawOffset) < 0.003) camYawOffset = 0;
+  }
+
+  const baseForCam = inCar ? carState.yaw : onFootCamYaw;
+  const steerLead = inCar ? -(carState.steerInput || 0) * Math.min(0.18, speed * 0.01) : 0;
+  const yawForCam = baseForCam + camYawOffset + steerLead;
   const cx = targetObj.x - Math.sin(yawForCam) * dist;
   const cz = targetObj.z - Math.cos(yawForCam) * dist;
   const cy = height;
@@ -568,18 +583,21 @@ function updateCamera(dt, carState, pState) {
     }
   }
   const wantPos = new THREE.Vector3(safeX, safeY, safeZ);
+  const lookAheadX = inCar ? Math.sin(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08)) : 0;
+  const lookAheadZ = inCar ? Math.cos(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08)) : 0;
   const wantLook = new THREE.Vector3(
-    targetObj.x + (inCar ? Math.sin(carState.yaw) * 4.5 : 0),
+    targetObj.x + lookAheadX,
     lookY,
-    targetObj.z + (inCar ? Math.cos(carState.yaw) * 4.5 : 0),
+    targetObj.z + lookAheadZ,
   );
 
-  const k = Math.min(1, dt * (camMode === 2 ? 4.0 : 8.5));
+  const k = Math.min(1, dt * (camMode === 2 ? 4.0 : (inCar ? 9.5 : 10.5)));
   currentCamPos.lerp(wantPos, k);
   currentLookAt.lerp(wantLook, k);
   camera.position.copy(currentCamPos);
   camera.lookAt(currentLookAt);
-  currentCamYaw = yawForCam;
+  // Keep currentCamYaw strictly matched to live camera -> target forward vector!
+  currentCamYaw = Math.atan2(targetObj.x - camera.position.x, targetObj.z - camera.position.z);
 }
 
 async function runGossipTick(carState, pState) {
@@ -620,7 +638,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   keys.add(e.code);
-  if (e.code === 'Space' && mode === 'play') e.preventDefault();
+  if ((e.code === 'Space' || e.code.startsWith('Arrow')) && mode === 'play') e.preventDefault();
   if (mode !== 'play') return;
 
   if (e.code === 'KeyE') {
@@ -628,6 +646,8 @@ window.addEventListener('keydown', (e) => {
     const pl = characters.getPlayer();
     if (inCar) {
       inCar = false;
+      onFootCamYaw = car.yaw;
+      camYawOffset = 0;
       const sx = car.x - Math.cos(car.yaw) * 2.4;
       const sz = car.z + Math.sin(car.yaw) * 2.4;
       const res = world.resolveCircle(sx, sz, 0.5);
@@ -635,6 +655,7 @@ window.addEventListener('keydown', (e) => {
       toast('Stepped out onto Manhattan streets [E to re-enter]', 2.2);
     } else if (Math.hypot(car.x - pl.x, car.z - pl.z) < 9.0) {
       inCar = true;
+      camYawOffset = 0;
       toast(`Back inside ${car.spec?.name || 'car'}`, 1.8);
     }
   } else if (e.code === 'KeyC') {
@@ -690,6 +711,10 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) keys.clear();
+});
 
 canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play') return;
@@ -705,6 +730,7 @@ window.addEventListener('mousemove', (e) => {
   lastMouseX = e.clientX;
   lastMouseY = e.clientY;
   camYawOffset -= dx * 0.0055;
+  lastCamDragAt = elapsed;
   camPitch = Math.max(-0.08, Math.min(0.95, camPitch + dy * 0.0035));
 });
 canvas.addEventListener('wheel', (e) => {

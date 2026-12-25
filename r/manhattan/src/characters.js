@@ -1120,15 +1120,17 @@ export class CharacterSystem {
     const maxSpd = sprint ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
     const cy = Number.isFinite(camYaw) ? camYaw : p.yaw;
 
-    // Camera-relative horizontal basis matching offset (+sin(yaw), +cos(yaw)) looking at target.
-    const fwdX = -Math.sin(cy);
-    const fwdZ = -Math.cos(cy);
-    const rightX = Math.cos(cy);
-    const rightZ = -Math.sin(cy);
+    // Camera-relative horizontal basis matching camera positioned at target - (sin(yaw), cos(yaw)) * dist:
+    // Forward (camera -> target, into screen) = (+sin(cy), +cos(cy))
+    // Right (cross(fwd, up)) = (-cos(cy), +sin(cy))
+    const fwdX = Math.sin(cy);
+    const fwdZ = Math.cos(cy);
+    const rightX = -Math.cos(cy);
+    const rightZ = Math.sin(cy);
 
     const tvx = (fwdX * moveF + rightX * moveR) * maxSpd;
     const tvz = (fwdZ * moveF + rightZ * moveR) * maxSpd;
-    const blend = 1 - Math.exp(-(Math.hypot(moveF, moveR) > 0.05 ? 11 : 14) * dt);
+    const blend = 1 - Math.exp(-(Math.hypot(moveF, moveR) > 0.05 ? 12 : 16) * dt);
     p.vx += (tvx - p.vx) * blend;
     p.vz += (tvz - p.vz) * blend;
 
@@ -1138,7 +1140,7 @@ export class CharacterSystem {
       p.x = next.x;
       p.z = next.z;
       const desiredYaw = Math.atan2(p.vx, p.vz);
-      p.yaw = lerpAngle(p.yaw, desiredYaw, 1 - Math.exp(-12 * dt));
+      p.yaw = lerpAngle(p.yaw, desiredYaw, 1 - Math.exp(-14 * dt));
     } else {
       p.vx = 0;
       p.vz = 0;
