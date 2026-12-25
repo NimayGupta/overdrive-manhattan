@@ -15,6 +15,8 @@ import { VehicleSystem } from './vehicles.js';
 import { CharacterSystem } from './characters.js';
 import { GameplaySystem } from './gameplay.js';
 import { CityAudio } from './audio.js';
+import { CombatSystem } from './combat.js';
+import { MissionSystem } from './missions.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -79,7 +81,12 @@ let world = null;
 let vehicles = null;
 let characters = null;
 let gameplay = null;
+let combat = null;
+let missions = null;
 let minimapImg = null;
+let hitstopTimer = 0;
+let downX = 0;
+let downY = 0;
 let mode = 'loading'; // 'loading' | 'title' | 'play' | 'chat' | 'places'
 let activeDirCat = 'all';
 let inCar = true;
@@ -172,13 +179,77 @@ function cycleTimeOfDay() {
   toast(`Lighting: ${label} in Manhattan`, 2.0);
 }
 
+function selectWeapon(idx) {
+  if (!combat) return;
+  combat.setWeapon(idx);
+  document.querySelectorAll('#weapon-bar .w-chip').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.w) === combat.weaponIdx);
+  });
+  const info = combat.getWeaponInfo();
+  toast(`Weapon: ${info.name}`, 1.4);
+}
+
+const missionCallbacks = {
+  onToast: (msg) => toast(msg, 3.0),
+  onCheckpoint: () => { audio.play('checkpoint'); },
+  onMissionComplete: (m) => {
+    const rw = typeof m?.reward === 'object' ? (m.reward?.cash ?? 0) : (m?.reward ?? 0);
+    audio.play('mission_complete');
+    toast(`COMPLETE: ${m.title} (+$${rw})!`, 3.6);
+  },
+  onExplosion: (u) => {
+    hitstopTimer = 0.045;
+    combat?.spawnBurst(u.x, 1.5, u.z, 0xff8c2a, 24, 14);
+    audio.play('explosion');
+  },
+  onPlayerDamaged: (info) => {
+    const dmg = Math.max(1, Number(typeof info === 'number' ? info : (info?.damage ?? info?.amount ?? 1)) || 1);
+    audio.play('damage');
+    if (gameplay) {
+      gameplay.stats.health = Math.max(1, gameplay.stats.health - dmg);
+      toast(`NYPD bump! (-${dmg} HP)`, 1.6);
+    }
+  },
+};
+
+function fireCurrentWeapon() {
+  if (!combat || !vehicles || !characters || mode !== 'play') return;
+  audio.unlock();
+  const car = vehicles.getPlayerCar();
+  const pl = characters.getPlayer();
+  const origin = inCar
+    ? new THREE.Vector3(car.x, (car.y || 0.3) + 1.55, car.z)
+    : new THREE.Vector3(pl.x, (pl.y || 0.3) + 1.45, pl.z);
+  const aimDir = new THREE.Vector3();
+  camera.getWorldDirection(aimDir);
+  aimDir.normalize();
+  combat.fire(origin, aimDir, inCar, {
+    policeUnits: missions?.getPoliceUnits() || [],
+    onDroneDestroyed: () => {
+      hitstopTimer = 0.035;
+      missions?.notifyDroneDestroyed(missionCallbacks);
+    },
+    onCrime: (kind) => {
+      missions?.addHeat(kind === 'ko' ? 30 : 18, kind);
+    },
+    onPoliceHit: (unit, dmg) => {
+      missions?.damagePoliceUnit(unit, dmg, missionCallbacks);
+    },
+    onPoliceDisabled: (unit) => {
+      hitstopTimer = 0.045;
+      combat.spawnBurst(unit.x, 1.5, unit.z, 0xff8c2a, 26, 15);
+    },
+  });
+}
+
 function enterPlay() {
   audio.unlock();
   audio.play('ally');
   mode = 'play';
   document.body.classList.remove('title-mode', 'loading-mode');
   if ($('title-overlay')) $('title-overlay').hidden = true;
-  toast('Welcome to Free City! [B] Venues · [G] Shades · [M] Places · [T] Talk', 4.5);
+  if ($('reticle')) $('reticle').hidden = false;
+  toast('Free City Live! Click/[F] Shoot · [1-3] Weapons · [J] Mission · [G] Shades', 4.8);
 }
 
 function toggleGlasses() {
@@ -379,6 +450,23 @@ function drawMinimap(px, pz, pyaw) {
     }
   }
 
+  // Draw pursuing NYPD Interceptor dots (flashing red/blue!)
+  if (missions) {
+    const policeFlash = Math.floor(elapsed * 8) % 2 === 0 ? '#ef4444' : '#3b82f6';
+    for (const u of missions.getPoliceUnits()) {
+      if (!u.alive) continue;
+      const [mx, my] = worldToMM(u.x, u.z);
+      if (mx < 0 || mx > w || my < 0 || my > h) continue;
+      ctx.fillStyle = policeFlash;
+      ctx.beginPath();
+      ctx.arc(mx, my, 4.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+
   // Player directional chevron
   ctx.save();
   ctx.translate(w * 0.5, h * 0.5);
@@ -416,6 +504,37 @@ function updateHUD(dt, carState, pState) {
   $('bar-nitro').style.width = `${Math.round(carState.nitro ?? 100)}%`;
   $('hud-fps').textContent = currentFps ? `${currentFps}` : '—';
   $('hud-ai').textContent = qwen.model;
+  if (missions) {
+    const wl = missions.wantedLevel || 0;
+    const starsEl = $('hud-stars');
+    if (starsEl) {
+      starsEl.textContent = '★'.repeat(wl) + '☆'.repeat(Math.max(0, 3 - wl));
+      starsEl.classList.toggle('hot', wl > 0);
+    }
+    document.body.classList.toggle('wanted-pulse', wl > 0);
+    audio.setSirenActive(wl > 0 && mode === 'play');
+    const am = missions.getActiveMission();
+    if (am) {
+      if ($('m-title')) $('m-title').textContent = am.title;
+      if ($('m-obj')) $('m-obj').textContent = am.objective;
+      const rw = typeof am.reward === 'object' ? (am.reward?.cash ?? 0) : (am.reward ?? 0);
+      if ($('m-reward')) $('m-reward').textContent = `+$${rw}`;
+      if ($('m-time')) $('m-time').textContent = am.timeLeft > 0 ? `${Math.ceil(am.timeLeft)}s LEFT` : 'NO LIMIT';
+    }
+  }
+  if (combat) {
+    const cs = combat.getStats();
+    if ($('m-drones')) $('m-drones').textContent = `DRONES: ${cs.activeDrones} · KO: ${cs.kos}`;
+    const cb = $('combo-badge');
+    if (cb) {
+      if (cs.combo >= 2) {
+        cb.textContent = `COMBO x${cs.combo}!`;
+        cb.hidden = false;
+      } else {
+        cb.hidden = true;
+      }
+    }
+  }
   if (gameplay) {
     const st = gameplay.stats;
     if ($('hud-cash')) $('hud-cash').textContent = `$${Math.round(st.cash).toLocaleString()}`;
@@ -594,8 +713,20 @@ function updateCamera(dt, carState, pState) {
   const k = Math.min(1, dt * (camMode === 2 ? 4.0 : (inCar ? 9.5 : 10.5)));
   currentCamPos.lerp(wantPos, k);
   currentLookAt.lerp(wantLook, k);
-  camera.position.copy(currentCamPos);
+  const shake = combat ? combat.consumeShake() : 0;
+  if (shake > 0.005) {
+    camera.position.set(
+      currentCamPos.x + (Math.random() - 0.5) * shake * 0.48,
+      currentCamPos.y + (Math.random() - 0.5) * shake * 0.36,
+      currentCamPos.z + (Math.random() - 0.5) * shake * 0.48,
+    );
+  } else {
+    camera.position.copy(currentCamPos);
+  }
   camera.lookAt(currentLookAt);
+  if ($('hitmarker') && combat) {
+    $('hitmarker').style.opacity = String(combat.getHitmarker());
+  }
   // Keep currentCamYaw strictly matched to live camera -> target forward vector!
   currentCamYaw = Math.atan2(targetObj.x - camera.position.x, targetObj.z - camera.position.z);
 }
@@ -686,6 +817,9 @@ window.addEventListener('keydown', (e) => {
       const pl = characters.getPlayer();
       const fx = inCar ? car.x : pl.x;
       const fz = inCar ? car.z : pl.z;
+      if (missions?.tryInteract({ x: fx, z: fz }, missionCallbacks)) {
+        return;
+      }
       const res = await gameplay.interactWithVenue(fx, fz);
       if (res?.toast) toast(res.toast, 2.8);
       if (res?.soundType) audio.play(res.soundType);
@@ -699,6 +833,24 @@ window.addEventListener('keydown', (e) => {
       }
       void characters?.pollDqnWorld();
     })();
+  } else if (e.code === 'KeyF') {
+    fireCurrentWeapon();
+  } else if (e.code === 'Digit1') {
+    selectWeapon(0);
+  } else if (e.code === 'Digit2') {
+    selectWeapon(1);
+  } else if (e.code === 'Digit3') {
+    selectWeapon(2);
+  } else if (e.code === 'KeyJ') {
+    const nm = missions?.startNextMission(missionCallbacks);
+    if (nm) {
+      const rw = typeof nm.reward === 'object' ? (nm.reward?.cash ?? 0) : (nm.reward ?? 0);
+      audio.play('mission_start');
+      toast(`Mission: ${nm.title} (+$${rw})`, 2.8);
+    }
+  } else if (e.code === 'KeyH') {
+    audio.unlock();
+    audio.play('horn');
   } else if (e.code === 'KeyT') {
     const car = vehicles.getPlayerCar();
     const pl = characters.getPlayer();
@@ -718,11 +870,19 @@ document.addEventListener('visibilitychange', () => {
 
 canvas.addEventListener('mousedown', (e) => {
   if (mode !== 'play') return;
+  audio.unlock();
   dragging = true;
+  downX = e.clientX;
+  downY = e.clientY;
   lastMouseX = e.clientX;
   lastMouseY = e.clientY;
 });
-window.addEventListener('mouseup', () => { dragging = false; });
+window.addEventListener('mouseup', (e) => {
+  if (dragging && mode === 'play' && Math.hypot(e.clientX - downX, e.clientY - downY) < 6 && e.target === canvas) {
+    fireCurrentWeapon();
+  }
+  dragging = false;
+});
 window.addEventListener('mousemove', (e) => {
   if (!dragging || mode !== 'play') return;
   const dx = e.clientX - lastMouseX;
@@ -766,6 +926,17 @@ document.querySelectorAll('#cat-row .chip').forEach((btn) => {
     activeDirCat = btn.dataset.cat || 'all';
     renderPlacesList();
   });
+});
+$('btn-mission')?.addEventListener('click', () => {
+  const nm = missions?.startNextMission(missionCallbacks);
+  if (nm) {
+    const rw = typeof nm.reward === 'object' ? (nm.reward?.cash ?? 0) : (nm.reward ?? 0);
+    audio.play('mission_start');
+    toast(`Mission: ${nm.title} (+$${rw})`, 2.8);
+  }
+});
+document.querySelectorAll('#weapon-bar .w-chip').forEach((btn) => {
+  btn.addEventListener('click', () => selectWeapon(Number(btn.dataset.w) || 0));
 });
 $('btn-car')?.addEventListener('click', () => { vehicles?.cyclePlayerCar(); toast(`Switched to ${vehicles?.getPlayerCar()?.spec?.name}`, 2.0); });
 $('btn-cam')?.addEventListener('click', () => { camMode = (camMode + 1) % 3; });
@@ -866,6 +1037,8 @@ async function boot() {
     characters.placePlayer(tsClear.x + 2.8, tsClear.z, LANDMARKS.timesSquare.yaw);
 
     gameplay = new GameplaySystem(scene, world, characters);
+    combat = new CombatSystem(scene, world, characters, gameplay, audio);
+    missions = new MissionSystem(scene, world, gltfLoader, gameplay, audio);
 
     setProgress(98, 'Checking local Qwen 3.5 4B AI backend…');
     await qwen.checkHealth();
@@ -881,8 +1054,14 @@ async function boot() {
     let last = performance.now();
     function frame(now) {
       requestAnimationFrame(frame);
-      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
       last = now;
+      if (hitstopTimer > 0) {
+        hitstopTimer = Math.max(0, hitstopTimer - rawDt);
+        composer.render();
+        return;
+      }
+      const dt = rawDt;
       elapsed += dt;
 
       fpsFrames++;
@@ -930,7 +1109,23 @@ async function boot() {
             toast(`Arrived near ${wp.label}! Press [B] to interact.`, 2.6);
           },
         });
+        const focusP = { x: inCar ? curCar.x : curPl.x, y: inCar ? curCar.y : curPl.y, z: inCar ? curCar.z : curPl.z };
+        combat?.update(dt, elapsed, focusP, {
+          policeUnits: missions?.getPoliceUnits() || [],
+          onDroneDestroyed: () => {
+            hitstopTimer = 0.035;
+            missions?.notifyDroneDestroyed(missionCallbacks);
+          },
+          onCrime: (kind) => missions?.addHeat(kind === 'ko' ? 30 : 18, kind),
+          onPoliceHit: (unit, dmg) => missions?.damagePoliceUnit(unit, dmg, missionCallbacks),
+          onPoliceDisabled: (unit) => {
+            hitstopTimer = 0.045;
+            combat.spawnBurst(unit.x, 1.5, unit.z, 0xff8c2a, 26, 15);
+          },
+        });
+        missions?.update(dt, elapsed, focusP, inCar, missionCallbacks);
         updateCamera(dt, curCar, curPl);
+        combat?.updateOverlay(camera, window.innerWidth, window.innerHeight);
         characters.updateLabels(camera, window.innerWidth, window.innerHeight);
         world.updateVenueLabels?.(camera, window.innerWidth, window.innerHeight, showVenueLabels && mode === 'play', !!gameplay?.stats.glassesMode, activeDirCat !== 'all' ? activeDirCat : null);
         updateHUD(dt, curCar, curPl);

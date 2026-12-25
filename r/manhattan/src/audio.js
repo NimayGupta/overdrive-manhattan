@@ -21,6 +21,8 @@ export class CityAudio {
     this.noiseBuffer = null;
     this.ambientNodes = [];
     this.ambientStarted = false;
+    this.sirenActive = false;
+    this.sirenNodes = null;
     this.muted = false;
     this.disposed = false;
   }
@@ -65,6 +67,9 @@ export class CityAudio {
 
         this.noiseBuffer = this._createNoiseBuffer(ctx, NOISE_DURATION_SECONDS);
         this._startAmbient();
+        if (this.sirenActive && !this.muted) {
+          this._startSiren();
+        }
       }
 
       if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
@@ -130,6 +135,39 @@ export class CityAudio {
         case 'teleport':
           this._playTeleportWhoosh(now);
           break;
+        case 'shoot':
+          this._playShoot(now);
+          break;
+        case 'shockwave':
+          this._playShockwave(now);
+          break;
+        case 'hit':
+          this._playHit(now);
+          break;
+        case 'explosion':
+          this._playExplosion(now);
+          break;
+        case 'ko':
+          this._playKO(now);
+          break;
+        case 'horn':
+          this._playHorn(now);
+          break;
+        case 'damage':
+          this._playDamage(now);
+          break;
+        case 'wanted':
+          this._playWanted(now);
+          break;
+        case 'mission_start':
+          this._playMissionStart(now);
+          break;
+        case 'checkpoint':
+          this._playCheckpoint(now);
+          break;
+        case 'mission_complete':
+          this._playMissionComplete(now);
+          break;
         default:
           break;
       }
@@ -145,11 +183,38 @@ export class CityAudio {
         const now = this.ctx.currentTime;
         this.masterGain.gain.cancelScheduledValues(now);
         this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 1.0, now, 0.025);
+        if (this.muted) {
+          this._stopSiren(false);
+        } else if (this.sirenActive) {
+          this._startSiren();
+        }
       } catch {
         // Ignore gain scheduling errors on restricted contexts.
       }
     }
     return this.muted;
+  }
+
+  /**
+   * Toggles a subtle, soft distant police siren while wanted stars are active.
+   */
+  setSirenActive(active) {
+    const next = Boolean(active);
+    this.sirenActive = next;
+    if (this.disposed || !this.ctx || !this.masterGain || this.ctx.state === 'closed') {
+      return this.sirenActive;
+    }
+
+    try {
+      if (next && !this.muted) {
+        this._startSiren();
+      } else {
+        this._stopSiren(false);
+      }
+    } catch {
+      // Ignore Web Audio scheduling errors on restricted contexts.
+    }
+    return this.sirenActive;
   }
 
   toggleMute() {
@@ -163,6 +228,8 @@ export class CityAudio {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.sirenActive = false;
+    this._stopSiren(true);
 
     for (const node of this.ambientNodes) {
       try {
@@ -373,15 +440,111 @@ export class CityAudio {
     this.ambientGain.gain.setTargetAtTime(AMBIENT_TARGET_GAIN, now, 0.55);
   }
 
+  _startSiren() {
+    if (this.sirenNodes || this.disposed || this.muted || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'closed') return;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(660, now);
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(0.32, now); // Slow distant wail (~3.1s cycle)
+
+    const lfoGain = ctx.createGain();
+    lfoGain.gain.setValueAtTime(175, now); // Sweeps gently between ~485 Hz and ~835 Hz
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1050, now);
+    filter.Q.setValueAtTime(0.7, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.setTargetAtTime(0.022, now, 0.45);
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(now);
+    lfo.start(now);
+
+    this.sirenNodes = { osc, lfo, lfoGain, filter, gain };
+  }
+
+  _stopSiren(immediate = false) {
+    const nodes = this.sirenNodes;
+    if (!nodes) return;
+    this.sirenNodes = null;
+
+    const { osc, lfo, lfoGain, filter, gain } = nodes;
+    const disconnectAll = () => {
+      for (const n of [osc, lfo, lfoGain, filter, gain]) {
+        try {
+          if (typeof n.disconnect === 'function') n.disconnect();
+        } catch {
+          // Ignore disconnect failures.
+        }
+      }
+    };
+
+    if (immediate || !this.ctx || this.ctx.state === 'closed') {
+      try {
+        osc.stop();
+      } catch {
+        // Ignore stop failures.
+      }
+      try {
+        lfo.stop();
+      } catch {
+        // Ignore stop failures.
+      }
+      disconnectAll();
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const stopAt = now + 0.24;
+    try {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(Math.max(0.0001, gain.gain.value || 0.0001), now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    } catch {
+      // Ignore gain ramp failures.
+    }
+
+    osc.onended = disconnectAll;
+    try {
+      osc.stop(stopAt);
+    } catch {
+      disconnectAll();
+    }
+    try {
+      lfo.stop(stopAt);
+    } catch {
+      // Ignore stop failures.
+    }
+  }
+
   _scheduleTone({
     freq,
     endFreq = null,
     type = 'sine',
     start,
     attack = 0.004,
+    sustain = 0,
     decay = 0.25,
     gain = 0.22,
     filterFreq = null,
+    filterEndFreq = null,
+    filterQ = 0.8,
     filterType = 'lowpass',
     detune = 0,
     destination = null,
@@ -391,22 +554,29 @@ export class CityAudio {
     osc.type = type;
     osc.frequency.setValueAtTime(freq, start);
     if (detune) osc.detune.setValueAtTime(detune, start);
+    const total = attack + sustain + decay;
     if (endFreq !== null) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + attack + decay);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + total);
     }
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, start);
     env.gain.linearRampToValueAtTime(gain, start + attack);
-    env.gain.exponentialRampToValueAtTime(0.0001, start + attack + decay);
+    if (sustain > 0) {
+      env.gain.setValueAtTime(gain, start + attack + sustain);
+    }
+    env.gain.exponentialRampToValueAtTime(0.0001, start + total);
 
     let last = osc;
     let filter = null;
     if (filterFreq !== null) {
       filter = ctx.createBiquadFilter();
       filter.type = filterType;
-      filter.frequency.setValueAtTime(filterFreq, start);
-      filter.Q.setValueAtTime(0.8, start);
+      filter.frequency.setValueAtTime(Math.max(40, filterFreq), start);
+      filter.Q.setValueAtTime(filterQ, start);
+      if (filterEndFreq !== null) {
+        filter.frequency.exponentialRampToValueAtTime(Math.max(40, filterEndFreq), start + total);
+      }
       osc.connect(filter);
       last = filter;
     }
@@ -414,7 +584,7 @@ export class CityAudio {
     last.connect(env);
     env.connect(destination || this.sfxGain);
 
-    const stopAt = start + attack + decay + 0.04;
+    const stopAt = start + total + 0.04;
     osc.onended = () => {
       try {
         osc.disconnect();
@@ -773,6 +943,513 @@ export class CityAudio {
       attack: 0.03,
       decay: 0.3,
       gain: 0.04,
+    });
+  }
+
+  // Snappy sci-fi Free Guy blaster laser pew ('shoot')
+  _playShoot(now) {
+    this._scheduleTone({
+      freq: 1480,
+      endFreq: 185,
+      type: 'sawtooth',
+      start: now,
+      attack: 0.002,
+      decay: 0.11,
+      gain: 0.24,
+      filterType: 'bandpass',
+      filterFreq: 2400,
+      filterEndFreq: 480,
+      filterQ: 2.2,
+    });
+    this._scheduleTone({
+      freq: 980,
+      endFreq: 145,
+      type: 'square',
+      start: now,
+      attack: 0.001,
+      decay: 0.075,
+      gain: 0.16,
+      filterType: 'bandpass',
+      filterFreq: 1650,
+      filterEndFreq: 380,
+      filterQ: 1.7,
+    });
+    this._scheduleTone({
+      freq: 1920,
+      endFreq: 440,
+      type: 'sine',
+      start: now,
+      attack: 0.001,
+      decay: 0.06,
+      gain: 0.1,
+    });
+    this._scheduleNoiseBurst({
+      start: now,
+      duration: 0.022,
+      gain: 0.16,
+      filterType: 'highpass',
+      freqStart: 2800,
+      freqEnd: 1200,
+      q: 1.2,
+      attack: 0.001,
+    });
+  }
+
+  // Booming punchy sub-bass thump + filtered noise burst ('shockwave')
+  _playShockwave(now) {
+    this._scheduleTone({
+      freq: 138,
+      endFreq: 30,
+      type: 'sine',
+      start: now,
+      attack: 0.004,
+      decay: 0.44,
+      gain: 0.48,
+    });
+    this._scheduleTone({
+      freq: 225,
+      endFreq: 48,
+      type: 'triangle',
+      start: now,
+      attack: 0.002,
+      decay: 0.18,
+      gain: 0.28,
+      filterFreq: 520,
+      filterEndFreq: 110,
+      filterQ: 1.0,
+    });
+    this._scheduleNoiseBurst({
+      start: now,
+      duration: 0.46,
+      gain: 0.34,
+      filterType: 'lowpass',
+      freqStart: 1700,
+      freqEnd: 160,
+      q: 1.1,
+      attack: 0.006,
+    });
+    this._scheduleNoiseBurst({
+      start: now + 0.015,
+      duration: 0.24,
+      gain: 0.14,
+      filterType: 'bandpass',
+      freqStart: 2500,
+      freqEnd: 780,
+      q: 2.0,
+      attack: 0.01,
+    });
+  }
+
+  // Ultra-crisp short tick/hitmarker ping ('hit')
+  _playHit(now) {
+    this._scheduleTone({
+      freq: 2150,
+      endFreq: 1520,
+      type: 'sine',
+      start: now,
+      attack: 0.001,
+      decay: 0.042,
+      gain: 0.24,
+    });
+    this._scheduleTone({
+      freq: 3680,
+      endFreq: 2600,
+      type: 'triangle',
+      start: now,
+      attack: 0.001,
+      decay: 0.022,
+      gain: 0.12,
+      filterType: 'highpass',
+      filterFreq: 1900,
+    });
+    this._scheduleNoiseBurst({
+      start: now,
+      duration: 0.012,
+      gain: 0.15,
+      filterType: 'highpass',
+      freqStart: 4200,
+      q: 1.3,
+      attack: 0.001,
+    });
+  }
+
+  // Deep layered low-pass boom + crackling debris tail ('explosion')
+  _playExplosion(now) {
+    this._scheduleTone({
+      freq: 98,
+      endFreq: 24,
+      type: 'sine',
+      start: now,
+      attack: 0.005,
+      decay: 0.68,
+      gain: 0.52,
+    });
+    this._scheduleTone({
+      freq: 112,
+      endFreq: 28,
+      type: 'sawtooth',
+      start: now,
+      attack: 0.006,
+      decay: 0.46,
+      gain: 0.24,
+      filterType: 'lowpass',
+      filterFreq: 340,
+      filterEndFreq: 85,
+      filterQ: 0.9,
+    });
+    this._scheduleNoiseBurst({
+      start: now,
+      duration: 0.84,
+      gain: 0.42,
+      filterType: 'lowpass',
+      freqStart: 1450,
+      freqMid: 420,
+      freqEnd: 95,
+      q: 0.75,
+      attack: 0.008,
+    });
+
+    // Crackling debris tail.
+    const crackles = [
+      { offset: 0.09, dur: 0.032, freq: 2400, gain: 0.14 },
+      { offset: 0.16, dur: 0.026, freq: 3100, gain: 0.11 },
+      { offset: 0.25, dur: 0.038, freq: 1650, gain: 0.12 },
+      { offset: 0.34, dur: 0.024, freq: 2800, gain: 0.09 },
+      { offset: 0.45, dur: 0.034, freq: 1350, gain: 0.08 },
+      { offset: 0.58, dur: 0.028, freq: 2100, gain: 0.055 },
+    ];
+    for (const c of crackles) {
+      this._scheduleNoiseBurst({
+        start: now + c.offset,
+        duration: c.dur,
+        gain: c.gain,
+        filterType: 'bandpass',
+        freqStart: c.freq,
+        freqEnd: c.freq * 0.65,
+        q: 2.2,
+        attack: 0.002,
+      });
+    }
+  }
+
+  // Playful cartoon/arcade KO pop + descending blip ('ko')
+  _playKO(now) {
+    this._scheduleTone({
+      freq: 290,
+      endFreq: 760,
+      type: 'sine',
+      start: now,
+      attack: 0.002,
+      decay: 0.048,
+      gain: 0.26,
+    });
+    this._scheduleNoiseBurst({
+      start: now,
+      duration: 0.018,
+      gain: 0.14,
+      filterType: 'bandpass',
+      freqStart: 2600,
+      q: 1.6,
+      attack: 0.001,
+    });
+
+    const drop = now + 0.055;
+    this._scheduleTone({
+      freq: 680,
+      endFreq: 180,
+      type: 'triangle',
+      start: drop,
+      attack: 0.004,
+      decay: 0.24,
+      gain: 0.24,
+      filterFreq: 1800,
+      filterEndFreq: 520,
+    });
+    this._scheduleTone({
+      freq: 890,
+      endFreq: 235,
+      type: 'sine',
+      start: drop + 0.015,
+      attack: 0.004,
+      decay: 0.19,
+      gain: 0.13,
+    });
+  }
+
+  // Authentic dual-tone NYC car horn: F4 + A4 slightly brassy sawtooth ('horn')
+  _playHorn(now) {
+    const tones = [
+      { freq: 349.23, gain: 0.16, detune: -4 }, // F4
+      { freq: 440.0, gain: 0.15, detune: 4 },   // A4
+    ];
+    for (const tone of tones) {
+      this._scheduleTone({
+        freq: tone.freq,
+        type: 'sawtooth',
+        start: now,
+        attack: 0.01,
+        sustain: 0.19,
+        decay: 0.065,
+        gain: tone.gain,
+        filterType: 'bandpass',
+        filterFreq: 1250,
+        filterQ: 0.9,
+        detune: tone.detune,
+      });
+      this._scheduleTone({
+        freq: tone.freq,
+        type: 'triangle',
+        start: now,
+        attack: 0.01,
+        sustain: 0.19,
+        decay: 0.065,
+        gain: tone.gain * 0.45,
+        filterFreq: 1650,
+        detune: -tone.detune * 0.5,
+      });
+    }
+  }
+
+  // Dull low impact thud ('damage')
+  _playDamage(now) {
+    this._scheduleTone({
+      freq: 130,
+      endFreq: 42,
+      type: 'sine',
+      start: now,
+      attack: 0.003,
+      decay: 0.19,
+      gain: 0.4,
+    });
+    this._scheduleTone({
+      freq: 185,
+      endFreq: 66,
+      type: 'triangle',
+      start: now,
+      attack: 0.002,
+      decay: 0.12,
+      gain: 0.22,
+      filterFreq: 380,
+      filterEndFreq: 120,
+    });
+    this._scheduleNoiseBurst({
+      start: now,
+      duration: 0.095,
+      gain: 0.25,
+      filterType: 'lowpass',
+      freqStart: 500,
+      freqEnd: 135,
+      q: 0.9,
+      attack: 0.003,
+    });
+  }
+
+  // Dramatic 2-tone police alert chime ('wanted')
+  _playWanted(now) {
+    const notes = [
+      { freq: 783.99, offset: 0, sustain: 0.06, decay: 0.26, gain: 0.2 },     // G5
+      { freq: 622.25, offset: 0.145, sustain: 0.08, decay: 0.42, gain: 0.22 }, // Eb5
+    ];
+    for (const note of notes) {
+      const start = now + note.offset;
+      this._scheduleTone({
+        freq: note.freq,
+        type: 'sawtooth',
+        start,
+        attack: 0.006,
+        sustain: note.sustain,
+        decay: note.decay,
+        gain: note.gain * 0.58,
+        filterFreq: 2100,
+        filterEndFreq: 950,
+        filterQ: 1.2,
+      });
+      this._scheduleTone({
+        freq: note.freq,
+        type: 'triangle',
+        start,
+        attack: 0.005,
+        sustain: note.sustain,
+        decay: note.decay,
+        gain: note.gain * 0.85,
+        filterFreq: 2600,
+      });
+    }
+    // Subtle dramatic low pulse.
+    this._scheduleTone({
+      freq: 155.56, // Eb3
+      endFreq: 98.0,
+      type: 'sine',
+      start: now,
+      attack: 0.01,
+      decay: 0.46,
+      gain: 0.2,
+    });
+  }
+
+  // Bright heroic rising synth cue ('mission_start')
+  _playMissionStart(now) {
+    const notes = [
+      { freq: 523.25, offset: 0, decay: 0.22, gain: 0.19 },     // C5
+      { freq: 587.33, offset: 0.085, decay: 0.22, gain: 0.19 }, // D5
+      { freq: 783.99, offset: 0.17, decay: 0.28, gain: 0.21 },  // G5
+      { freq: 1046.5, offset: 0.27, decay: 0.58, gain: 0.25 },  // C6
+    ];
+    for (const note of notes) {
+      const start = now + note.offset;
+      this._scheduleTone({
+        freq: note.freq,
+        type: 'sawtooth',
+        start,
+        attack: 0.008,
+        decay: note.decay,
+        gain: note.gain * 0.44,
+        filterFreq: 1600,
+        filterEndFreq: 3400,
+        filterQ: 1.1,
+        detune: -5,
+      });
+      this._scheduleTone({
+        freq: note.freq,
+        type: 'triangle',
+        start,
+        attack: 0.006,
+        decay: note.decay * 1.05,
+        gain: note.gain * 0.72,
+        filterFreq: 3200,
+        detune: 5,
+      });
+    }
+    this._scheduleTone({
+      freq: 261.63, // C4 heroic anchor
+      type: 'triangle',
+      start: now + 0.27,
+      attack: 0.015,
+      decay: 0.52,
+      gain: 0.16,
+      filterFreq: 1100,
+    });
+    this._scheduleNoiseBurst({
+      start: now,
+      duration: 0.34,
+      gain: 0.09,
+      filterType: 'bandpass',
+      freqStart: 700,
+      freqEnd: 3600,
+      q: 2.4,
+      attack: 0.06,
+    });
+  }
+
+  // Crisp escalating arcade ding ('checkpoint')
+  _playCheckpoint(now) {
+    this._scheduleTone({
+      freq: 783.99, // G5
+      type: 'sine',
+      start: now,
+      attack: 0.002,
+      decay: 0.18,
+      gain: 0.24,
+    });
+    this._scheduleTone({
+      freq: 1567.98,
+      type: 'triangle',
+      start: now,
+      attack: 0.002,
+      decay: 0.09,
+      gain: 0.075,
+      filterFreq: 4200,
+    });
+
+    const second = now + 0.06;
+    this._scheduleTone({
+      freq: 1046.5, // C6
+      type: 'sine',
+      start: second,
+      attack: 0.002,
+      decay: 0.34,
+      gain: 0.27,
+    });
+    this._scheduleTone({
+      freq: 2093.0,
+      type: 'sine',
+      start: second,
+      attack: 0.001,
+      decay: 0.18,
+      gain: 0.09,
+    });
+    this._scheduleTone({
+      freq: 3135.96,
+      type: 'sine',
+      start: second,
+      attack: 0.001,
+      decay: 0.1,
+      gain: 0.04,
+    });
+  }
+
+  // Jubilant major fanfare chord ('mission_complete')
+  _playMissionComplete(now) {
+    const pickup = [
+      { freq: 523.25, offset: 0, decay: 0.22, gain: 0.18 },     // C5
+      { freq: 659.25, offset: 0.08, decay: 0.24, gain: 0.19 },  // E5
+      { freq: 783.99, offset: 0.16, decay: 0.28, gain: 0.21 },  // G5
+    ];
+    for (const note of pickup) {
+      const start = now + note.offset;
+      this._scheduleTone({
+        freq: note.freq,
+        type: 'sawtooth',
+        start,
+        attack: 0.006,
+        decay: note.decay,
+        gain: note.gain * 0.4,
+        filterFreq: 2400,
+      });
+      this._scheduleTone({
+        freq: note.freq,
+        type: 'sine',
+        start,
+        attack: 0.005,
+        decay: note.decay * 1.1,
+        gain: note.gain * 0.72,
+      });
+    }
+
+    // Blooming triumphant Cmaj9 chord peak.
+    const peak = now + 0.25;
+    const chord = [
+      { freq: 261.63, type: 'triangle', gain: 0.15, decay: 1.05, filterFreq: 950 }, // C4
+      { freq: 523.25, type: 'sawtooth', gain: 0.095, decay: 0.96, filterFreq: 2200, detune: -5 }, // C5
+      { freq: 659.25, type: 'sawtooth', gain: 0.09, decay: 0.96, filterFreq: 2400, detune: 5 },   // E5
+      { freq: 783.99, type: 'triangle', gain: 0.12, decay: 0.98, filterFreq: 2800 }, // G5
+      { freq: 1046.5, type: 'sine', gain: 0.2, decay: 1.1 },   // C6
+      { freq: 1174.66, type: 'sine', gain: 0.085, decay: 0.98 }, // D6
+      { freq: 1318.51, type: 'sine', gain: 0.08, decay: 0.92 },  // E6
+    ];
+    for (const voice of chord) {
+      this._scheduleTone({
+        freq: voice.freq,
+        type: voice.type,
+        start: peak,
+        attack: 0.014,
+        sustain: 0.14,
+        decay: voice.decay,
+        gain: voice.gain,
+        filterFreq: voice.filterFreq ?? null,
+        detune: voice.detune ?? 0,
+      });
+    }
+
+    this._scheduleNoiseBurst({
+      start: peak - 0.02,
+      duration: 0.42,
+      gain: 0.085,
+      filterType: 'highpass',
+      freqStart: 2200,
+      freqEnd: 4600,
+      q: 1.1,
+      attack: 0.05,
     });
   }
 }
